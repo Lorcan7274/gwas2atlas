@@ -48,8 +48,13 @@ def finemap_locus(cfg, work, locus, g):
         pip = abf.abf_pips(g.beta, g.se, f.get("prior_sd", 0.2))
         return g.assign(pip=pip, cs=pd.Series(abf.credible_set(pip, coverage), index=g.index).map({True: 1})), None
     prefix = str(work / f"locus_{locus.locus_id}")
-    subprocess.run(ld.plink_command(f["ld_bfile"], locus, prefix, f.get("plink", "plink")), check=True)
+    subprocess.run(ld.plink_command(f["ld_bfile"], locus, prefix, ld.find_plink(f.get("plink"))),
+                   check=True, stdout=subprocess.DEVNULL)
+    n_before = len(g)
     g, r = ld.align_to_panel(g, ld.read_bim(prefix + ".bim"), ld.read_square(prefix + ".ld.gz"))
+    say(f"[3 finemap] locus {locus.locus_id}: {len(g):,} of {n_before:,} variants are in the LD panel")
+    if len(g) < 2:
+        return g.assign(pip=float("nan"), cs=float("nan")).iloc[0:0], None
     pip, cs, mismatch = susie.run_susie(
         g.z_panel.to_numpy(), r, g.n.median(), prefix,
         max_causal=f.get("max_causal", 10), coverage=coverage, rscript=f.get("rscript", "Rscript"))

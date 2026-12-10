@@ -23,7 +23,7 @@ loci:
 
 finemap:
   method: susie          # susie (plink + susieR) or abf (one causal variant, no LD)
-  ld_bfile: /path/to/reference_panel_hg38
+  ld_bfile: /path/to/panels/1000G_EUR   # from scripts/build_1000g_panel.sh
   max_causal: 10
   coverage: 0.95
   max_ld_mismatch: 0.2   # loci above this are left out and reported

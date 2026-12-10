@@ -1,3 +1,5 @@
+import shutil
+
 import numpy as np
 import pandas as pd
 
@@ -20,7 +22,14 @@ def read_bim(path):
 
 
 def read_square(path):
-    return np.loadtxt(path)
+    return np.atleast_2d(pd.read_csv(path, sep="\t", header=None, dtype=float).to_numpy())
+
+
+def find_plink(name=None):
+    for candidate in [name] if name else ["plink", "plink1.9"]:
+        if shutil.which(candidate):
+            return candidate
+    raise FileNotFoundError("plink 1.9 was not found on PATH; set finemap.plink in the config")
 
 
 def align_to_panel(locus_df, bim, ld):
@@ -34,4 +43,7 @@ def align_to_panel(locus_df, bim, ld):
     idx = m.panel_index.to_numpy()
     out = m[list(locus_df.columns)].reset_index(drop=True)
     out["z_panel"] = out.z.to_numpy() * sign
-    return out, ld[np.ix_(idx, idx)]
+    r = ld[np.ix_(idx, idx)]
+    # plink writes nan for a variant with no variation among the panel samples
+    ok = ~np.isnan(np.diag(r))
+    return out[ok].reset_index(drop=True), r[np.ix_(ok, ok)]

@@ -12,10 +12,15 @@ It does not contain the atlas pipeline, the Cherimoya models, or any data.
 
 ## Status
 
-The Python stages run and are tested on synthetic loci (`pytest`). The two
-steps that call outside tools, `plink` for LD and `susieR` for fine-mapping,
-are written but have not been run against the real tools yet. Until they
-have, `finemap.method: abf` runs the whole command with no LD and no R.
+Every stage runs, and `pytest` covers them, including one test that goes
+through `plink` and `susieR` on a simulated panel (skipped when either tool is
+missing). I also ran the `susie` method against a real 1000 Genomes panel:
+chromosome 22, 525 European samples, a simulated GWAS with two causal variants
+in a 1 Mb locus of 2,692 variants. Both variants came back in their own
+credible sets in about 20 seconds, and a copy of the same GWAS with 15% of
+signs flipped was left out by the LD check (s = 0.94 against a limit of 0.2).
+It has not been run on a real GWAS or on a cluster. `finemap.method: abf`
+runs the whole command with no LD and no R.
 
 Not built yet: liftover (positions must already be GRCh38), submitting Slurm
 jobs, and starting the atlas pipeline once the tables are written.
@@ -60,6 +65,20 @@ locus is dropped instead of fine-mapped.
 
 `susie` allows several causal variants per locus and needs a reference panel
 in `plink` format whose ancestry matches the GWAS.
+
+`scripts/build_1000g_panel.sh` builds one from the 1000 Genomes 30x phased
+release (GRCh38). It downloads the per-chromosome VCFs from EBI, keeps the
+samples of one superpopulation that have no parent in the panel, and keeps
+biallelic SNVs above 1% frequency:
+
+```bash
+bash scripts/build_1000g_panel.sh /path/to/panels EUR
+```
+
+Then set `finemap.ld_bfile` to `/path/to/panels/1000G_EUR`. Chromosome 22
+alone is a 425 MB download; all 22 need tens of GB of disk. With a few
+hundred samples the panel cannot separate variants in near-perfect LD, so
+expect wider credible sets than an in-sample LD matrix would give.
 
 `abf` assumes one causal variant per locus and uses Wakefield approximate
 Bayes factors, so it needs no LD. Use it to check a `susie` run or to test
