@@ -32,6 +32,7 @@ finemap:
   priors: []             # PolyFun per-SNP files (CHR BP A1 A2 SNPVAR), {chrom} allowed in the path; empty gives every variant the same prior
   max_causal: 10
   coverage: 0.95
+  estimate_residual_variance: false   # PolyFun uses true; turn it on for a UK Biobank GWAS
   max_ld_mismatch: 0.2   # windows above this are left out and reported; null skips the check
 
 pip_min: 0.001
