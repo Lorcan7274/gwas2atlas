@@ -40,7 +40,8 @@ Where this command departs from the paper:
 - It calls `susieR::susie_rss` from `scripts/susie_rss.R` and does not run
   PolyFun's `finemapper.py`. `estimate_residual_variance` is off by default
   because most GWAS were not run on the UK Biobank sample; PolyFun turns it
-  on. Set `finemap.estimate_residual_variance: true` for a UK Biobank GWAS.
+  on. Set `finemap.estimate_residual_variance: true` for a UK Biobank GWAS,
+  or to get the same PIPs as PolyFun on the same inputs (see Status).
 - Indels are fine-mapped but not written to the tables (see Stages).
 - The paper does not give its limit on causal SNPs per window. Here
   `finemap.max_causal` defaults to 10.
@@ -56,16 +57,29 @@ are skipped when either tool is missing.
 Runs on real data so far, all on chromosome 22 and on a machine with 15 GB of
 memory:
 
-- A comparison with the paper's published results. The paper's result files
-  for mean platelet volume supplied the Z-scores, sample size and prior
-  (`SNPVAR`) for the window chr22:42,000,001-45,000,001, cut to a MAF of 0.01
-  or more (12,452 variants). For the 4,563 variants in the middle third of
-  the window, the PIPs from this repo's SuSiE call match the published ones
-  to within 0.0006 with the baseline-LF prior and 0.0019 with the Sniff prior,
-  and the six credible sets are the same in both. Turning
-  `estimate_residual_variance` off moved no PIP by more than 0.002. The
-  comparison called the Python functions directly and did not go through the
-  command.
+- A comparison with PolyFun itself. PolyFun's `finemapper.py`, from the
+  paper's fork and with the `susieR` 0.11.92 it pins, and this repo's SuSiE
+  call were given the same inputs for the window chr22:42,000,001-45,000,001:
+  the UK Biobank LD file and the paper's published Z-scores, sample size and
+  priors (`SNPVAR`) for mean platelet volume, cut to a MAF of 0.01 or more
+  (12,452 variants). With `estimate_residual_variance: true` every PIP agrees
+  to within 0.0000005 and the credible sets are identical, for the
+  baseline-LF prior (8 sets) and the Sniff prior (7 sets). With it off, the
+  default, the largest difference under the baseline-LF prior was 0.0024 and
+  the sets were still identical. The two also agree on PolyFun's own example
+  locus, where each computes LD from the same genotype files, this repo with
+  `plink`. These comparisons called the Python functions directly and did
+  not go through the command.
+- A comparison with the paper's published PIPs. For the 4,563 variants in the
+  middle third of that window, PolyFun and this repo both differ from the
+  published values by at most 0.0006 with the baseline-LF prior and 0.0019
+  with the Sniff prior, on input cut to a MAF of 0.01 where the paper used
+  0.001. The six credible sets there are the same.
+- Priors estimated by PolyFun. The three `polyfun.py` stages were run on
+  PolyFun's example data, and the final per-SNP prior file matched PolyFun's
+  reference output exactly. The command then read those files through
+  `finemap.priors` and wrote tables. The example LD panel is too sparse for
+  the fine-mapping result to mean anything.
 - The UK Biobank route from summary statistics to tables, with no prior, on a
   public platelet-count GWAS (GWAS Catalog GCST004603, build 37,
   n = 166,066) cut to 40 to 47 Mb and to a MAF of 0.05 or more. Four windows
@@ -91,8 +105,9 @@ memory:
 
 Not done yet:
 
-- PolyFun's own scripts have not been run here, so nothing in this repo has
-  been tried on priors estimated from scratch.
+- Priors have not been estimated for a real GWAS. That takes genome-wide
+  summary statistics and the annotation and LD-score files for all 22
+  chromosomes, which did not fit on this machine.
 - No window has been run at the paper's MAF floor of 0.001. R peaked at
   7.2 GB in the run above, whose largest window had 11,051 variants, and a
   window with 14,642 variants was killed at 15 GB. Memory grows with the
@@ -166,7 +181,8 @@ than its coverage.
 Stage 3 leaves a window out, and says so, when `susieR`'s consistency estimate
 between the Z-scores and the LD reference exceeds `max_ld_mismatch`. A
 reference that does not match the GWAS's ancestry produces false signals, so
-a mismatched window is dropped instead of fine-mapped.
+a mismatched window is dropped instead of fine-mapped. A window or locus
+with no variants in the LD reference is skipped.
 
 ## Fine-mapping routes
 

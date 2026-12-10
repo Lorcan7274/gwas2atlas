@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -59,12 +60,7 @@ def causal_loci(pos, swap):
     return {f"chr1:{pos[j]}:{'C' if swap[j] else 'A'}:{'A' if swap[j] else 'C'}" for j in CAUSAL}
 
 
-@needs_susie
-@needs_plink
-def test_susie_recovers_two_signals_through_swapped_alleles(tmp_path):
-    rng = np.random.default_rng(7)
-    haps, _, z = simulate(rng)
-    pos = 1_000_000 + 1_000 * np.arange(N_SNPS)
+def write_panel(tmp_path, haps, pos):
     with open(tmp_path / "panel.ped", "w") as fh:
         for i in range(N_PANEL):
             alleles = " ".join("AC"[h1] + " " + "AC"[h2] for h1, h2 in zip(haps[i], haps[N_PANEL + i]))
@@ -76,12 +72,30 @@ def test_susie_recovers_two_signals_through_swapped_alleles(tmp_path):
     pd.DataFrame({"id": ids, "a": "C"}).to_csv(tmp_path / "a1.txt", sep=" ", header=False, index=False)
     subprocess.run([PLINK, "--file", str(tmp_path / "panel"), "--a1-allele", str(tmp_path / "a1.txt"),
                     "--make-bed", "--out", str(tmp_path / "panel")], check=True, capture_output=True)
+
+
+@needs_susie
+@needs_plink
+def test_susie_recovers_two_signals_through_swapped_alleles(tmp_path):
+    rng = np.random.default_rng(7)
+    haps, _, z = simulate(rng)
+    pos = 1_000_000 + 1_000 * np.arange(N_SNPS)
+    write_panel(tmp_path, haps, pos)
     swap = write_gwas(tmp_path, pos, z)
 
     a = run_config(tmp_path, {"method": "susie", "ld_bfile": str(tmp_path / "panel"), "plink": PLINK})
     assert a.studyLocusId.nunique() == 2
     assert causal_loci(pos, swap) <= set(a.GenomicLocus)
     assert (a.sort_values("pip").groupby("studyLocusId").tail(1).pip > 0.3).all()
+
+
+@needs_plink
+def test_a_locus_with_no_panel_variants_is_skipped(tmp_path):
+    haps, _, _ = simulate(np.random.default_rng(7))
+    write_panel(tmp_path, haps, 1_000_000 + 1_000 * np.arange(N_SNPS))
+    empty = SimpleNamespace(locus_id=1, chrom="1", start=5_000_000, end=5_100_000)
+    config = {"ld_bfile": str(tmp_path / "panel"), "plink": PLINK}
+    assert run.load_ld(config, str(tmp_path / "empty"), empty, None) == (None, None)
 
 
 def write_ukb_windows(tmp_path, pos, r):

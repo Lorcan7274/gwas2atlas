@@ -64,8 +64,12 @@ def load_ld(f, prefix, locus, g):
         if window is None:
             return None, None
         return ld.align_to_ukb(g, *ld.read_ukb_window(window))
-    subprocess.run(ld.plink_command(f["ld_bfile"], locus, prefix, ld.find_plink(f.get("plink"))),
-                   check=True, stdout=subprocess.DEVNULL)
+    command = ld.plink_command(f["ld_bfile"], locus, prefix, ld.find_plink(f.get("plink")))
+    done = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if "All variants excluded" in done.stderr:
+        return None, None
+    if done.returncode:
+        sys.exit(f"plink failed on locus {locus.locus_id}:\n{done.stderr}")
     return ld.align_to_panel(g, ld.read_bim(prefix + ".bim"), ld.read_square(prefix + ".ld.gz"))
 
 
@@ -79,7 +83,7 @@ def finemap_locus(cfg, work, locus, g):
     n_before = len(g)
     g, r = load_ld(f, prefix, locus, g)
     if g is None:
-        say(f"[3 finemap] locus {locus.locus_id}: no LD file for this window, skipped")
+        say(f"[3 finemap] locus {locus.locus_id}: the LD reference has nothing in this region, skipped")
         return None, None
     priors = None
     if f.get("priors"):
