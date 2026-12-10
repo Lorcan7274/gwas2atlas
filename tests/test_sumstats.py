@@ -1,3 +1,5 @@
+import gzip
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -63,3 +65,21 @@ def test_liftover_moves_positions_and_drops_the_unmapped(tmp_path):
     out = sumstats.liftover(df, str(chain))
     assert list(out.pos) == [110]
     assert out.attrs["n_unlifted"] == 2
+
+
+def test_load_takes_z_scores_and_skips_a_pgc_header(tmp_path):
+    path = tmp_path / "s.tsv.gz"
+    body = frame().assign(z=[2.0, 2.0, 1.0, 1.0, -2.0]).drop(columns=["beta", "se"])
+    with gzip.open(path, "wt") as fh:
+        fh.write("##fileFormat=PGCsumstatsVCFv1.0\n##nCase=1\n")
+        body.rename(columns={"chrom": "#CHROM"}).to_csv(fh, sep="\t", index=False)
+    cols = {"chrom": "#CHROM", "pos": "pos", "ref": "ref", "alt": "alt", "z": "z"}
+    out = sumstats.load_sumstats(path, cols, n=1000)
+    assert list(out.pos) == [10, 20, 50]
+    assert list(out.z) == [2.0, 2.0, -2.0]
+
+
+def test_load_asks_for_an_effect_when_none_is_mapped(tmp_path):
+    cols = dict(chrom="chrom", pos="pos", ref="ref", alt="alt", beta="beta")
+    with pytest.raises(ValueError, match="beta and se, or z"):
+        sumstats.load_sumstats(tmp_path / "s.tsv", cols, n=1000)

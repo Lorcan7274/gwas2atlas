@@ -49,3 +49,10 @@ def test_a_cached_ukb_window_is_not_downloaded_again(tmp_path):
     for ext in (".gz", ".npz"):
         (tmp_path / f"chr1_1_3000001{ext}").write_bytes(b"")
     assert ld.fetch_ukb_window(tmp_path, locus, url="http://unreachable.invalid") == str(tmp_path / "chr1_1_3000001")
+
+
+def test_a_region_gets_the_ukb_window_it_sits_nearest_the_middle_of():
+    assert ld.ukb_window(25_342_606, 25_408_838) == (24_000_001, 27_000_001)
+    assert ld.ukb_window(1_000_001, 4_000_001) == (1_000_001, 4_000_001)
+    assert ld.ukb_window(100_000, 200_000) == (1, 3_000_001)
+    assert ld.ukb_window(1_500_000, 5_500_000) is None

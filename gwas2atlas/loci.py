@@ -35,6 +35,15 @@ def define_windows(df, p_threshold=5e-8, size=3_000_000, stride=1_000_000):
     return pd.DataFrame(rows, columns=["locus_id", "chrom", "start", "end", "n_significant"])
 
 
+def read_loci(path):
+    """Regions to fine-map from a tab-separated table: chrom, start, end, and locus_id if they have names."""
+    t = pd.read_csv(path, sep="\t", dtype={"chrom": str, "locus_id": str})
+    t["chrom"] = t.chrom.str.replace("^chr", "", regex=True)
+    if "locus_id" not in t.columns:
+        t["locus_id"] = "chr" + t.chrom + "_" + t.start.astype(str) + "_" + t.end.astype(str)
+    return t[["locus_id", "chrom", "start", "end"]]
+
+
 def drop_regions(df, regions):
     inside = pd.Series(False, index=df.index)
     for chrom, start, end in regions:

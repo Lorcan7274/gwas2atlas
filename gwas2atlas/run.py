@@ -24,6 +24,8 @@ def preflight(cfg):
     if not cfg.get("genome_fasta") and not cfg.get("allow_unverified_alleles", False):
         sys.exit("genome_fasta is not set, so alleles cannot be checked against hg38. "
                  "Set it, or set allow_unverified_alleles: true to skip the check on purpose.")
+    if cfg.get("finemap", {}).get("method") == "abf" and "se" not in cfg["sumstats"]["columns"]:
+        sys.exit("method: abf needs beta and se columns; Z-scores alone are not enough.")
     if ld_build(cfg) != "hg38" and not cfg.get("output_chain"):
         sys.exit("The LD reference is not GRCh38, so the fine-mapped variants have to be lifted. "
                  "Set output_chain to a chain file such as hg19ToHg38.over.chain.gz.")
@@ -50,6 +52,9 @@ def stage_loci(cfg, out, df):
     p = c.get("p_threshold", 5e-8)
     if f.get("ld") == "ukb":
         df = loci.drop_regions(df, f.get("exclude", loci.LONG_RANGE_LD_HG19))
+    if c.get("file"):
+        table = loci.read_loci(c["file"])
+    elif f.get("ld") == "ukb":
         table = loci.define_windows(df, p, f.get("window_size", 3_000_000), f.get("window_stride", 1_000_000))
     else:
         table = loci.define_loci(df, p, c.get("gap", 250_000), c.get("pad", 250_000))
@@ -81,9 +86,12 @@ def finemap_locus(cfg, work, locus, g):
         return g.assign(pip=pip, cs=pd.Series(abf.credible_set(pip, coverage), index=g.index).map({True: 1})), None
     prefix = str(work / f"locus_{locus.locus_id}")
     n_before = len(g)
+    if n_before < 2:
+        say(f"[3 finemap] locus {locus.locus_id}: fewer than two variants in the summary statistics, skipped")
+        return None, None
     g, r = load_ld(f, prefix, locus, g)
     if g is None:
-        say(f"[3 finemap] locus {locus.locus_id}: the LD reference has nothing in this region, skipped")
+        say(f"[3 finemap] locus {locus.locus_id}: the LD reference does not cover this region, skipped")
         return None, None
     priors = None
     if f.get("priors"):

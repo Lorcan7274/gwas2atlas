@@ -14,7 +14,7 @@ sumstats:
     pos: BP
     ref: OTHER_ALLELE
     alt: EFFECT_ALLELE
-    beta: BETA
+    beta: BETA           # give beta and se, or map z to a Z-score column instead
     se: SE
     eaf: EAF
     info: INFO
@@ -24,6 +24,7 @@ output_chain: /path/to/hg19ToHg38.over.chain.gz   # required whenever the LD bui
 
 loci:
   p_threshold: 5.0e-8    # a window or locus is fine-mapped if it holds a variant below this
+  file: null             # or a table of the regions to fine-map: chrom, start, end in the LD build, locus_id optional
 
 finemap:
   method: susie

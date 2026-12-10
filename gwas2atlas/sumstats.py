@@ -1,17 +1,27 @@
+import gzip
+
 import numpy as np
 import pandas as pd
 
 AUTOSOMES = [str(i) for i in range(1, 23)]
 ALLELE = "[ACGT]+"
-REQUIRED = ["chrom", "pos", "ref", "alt", "beta", "se"]
+REQUIRED = ["chrom", "pos", "ref", "alt"]
 KEY = ["chrom", "pos", "ref", "alt"]
+
+
+def header_lines(path):
+    """How many ## lines come before the column names, as in Psychiatric Genomics Consortium files."""
+    with (gzip.open if str(path).endswith(".gz") else open)(path, "rt") as fh:
+        return next((i for i, line in enumerate(fh) if not line.startswith("##")), 0)
 
 
 def load_sumstats(path, columns, n=None, sep="\t", min_maf=None, min_info=None):
     missing = [k for k in REQUIRED if k not in columns]
     if missing:
         raise ValueError(f"config columns is missing: {', '.join(missing)}")
-    raw = pd.read_csv(path, sep=sep, dtype={columns["chrom"]: str})
+    if "z" not in columns and not {"beta", "se"} <= set(columns):
+        raise ValueError("config columns needs an effect: beta and se, or z")
+    raw = pd.read_csv(path, sep=sep, dtype={columns["chrom"]: str}, skiprows=header_lines(path))
     absent = [v for v in columns.values() if v not in raw.columns]
     if absent:
         raise ValueError(f"{path} has no column(s): {', '.join(absent)}")
@@ -39,18 +49,19 @@ def filter_quality(df, min_maf=None, min_info=None):
 
 
 def clean(df):
+    has_z = "z" in df.columns
     keep = (
         df.chrom.isin(AUTOSOMES)
         & df.pos.notna()
         & df.ref.str.fullmatch(ALLELE, na=False)
         & df.alt.str.fullmatch(ALLELE, na=False)
         & (df.ref != df.alt)
-        & df.beta.notna()
-        & (df.se > 0)
+        & (df.z.notna() if has_z else df.beta.notna() & (df.se > 0))
     )
     df = df[keep].copy()
     df["pos"] = df.pos.astype(np.int64)
-    df["z"] = df.beta / df.se
+    if not has_z:
+        df["z"] = df.beta / df.se
     df = df.drop_duplicates(KEY, keep=False)
     order = df.chrom.map({c: i for i, c in enumerate(AUTOSOMES)})
     return df.assign(_o=order).sort_values(["_o", "pos"]).drop(columns="_o").reset_index(drop=True)

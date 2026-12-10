@@ -37,3 +37,12 @@ def test_drop_regions_removes_the_mhc():
     df = pd.DataFrame({"chrom": ["6", "6", "8"], "pos": [30_000_000, 40_000_000, 30_000_000], "z": 1.0})
     out = loci.drop_regions(df, loci.LONG_RANGE_LD_HG19)
     assert list(zip(out.chrom, out.pos)) == [("6", 40_000_000), ("8", 30_000_000)]
+
+
+def test_listed_loci_are_read_with_or_without_names(tmp_path):
+    path = tmp_path / "loci.tsv"
+    path.write_text("locus_id\tchrom\tstart\tend\n21\tchr4\t25342606\t25408838\n")
+    assert loci.read_loci(path).iloc[0].to_dict() == {
+        "locus_id": "21", "chrom": "4", "start": 25342606, "end": 25408838}
+    path.write_text("chrom\tstart\tend\n4\t25342606\t25408838\n")
+    assert list(loci.read_loci(path).locus_id) == ["chr4_25342606_25408838"]

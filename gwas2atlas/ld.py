@@ -36,9 +36,19 @@ def read_square(path):
     return np.atleast_2d(pd.read_csv(path, sep="\t", header=None, dtype=float).to_numpy())
 
 
+def ukb_window(start, end, size=3_000_000, stride=1_000_000):
+    """The tiled window a region sits nearest the middle of, or None if no window holds all of it."""
+    k = max(0, round(((start + end) / 2 - 1 - size / 2) / stride))
+    low = 1 + k * stride
+    return (low, low + size) if low <= start and end <= low + size else None
+
+
 def fetch_ukb_window(ld_dir, locus, url=UKB_LD_URL):
-    """Path prefix of one UK Biobank LD window, downloading its two files if absent; None if it does not exist."""
-    prefix = Path(ld_dir) / f"chr{locus.chrom}_{locus.start}_{locus.end}"
+    """Path prefix of the UK Biobank LD window for a region, downloading its two files if absent; None if there is none."""
+    span = ukb_window(locus.start, locus.end)
+    if span is None:
+        return None
+    prefix = Path(ld_dir) / f"chr{locus.chrom}_{span[0]}_{span[1]}"
     for ext in (".gz", ".npz"):
         target = Path(f"{prefix}{ext}")
         if target.exists():
@@ -55,14 +65,12 @@ def fetch_ukb_window(ld_dir, locus, url=UKB_LD_URL):
 
 
 def read_ukb_window(prefix):
-    from scipy import sparse
-
     snps = pd.read_csv(prefix + ".gz", sep=r"\s+", dtype={"chromosome": str})
     panel = pd.DataFrame({
         "chrom": snps.chromosome.str.lstrip("0"), "pos": snps.position,
         "a1": snps.allele1, "a2": snps.allele2,
     })
-    return panel, sparse.load_npz(prefix + ".npz").tocsr()
+    return panel, prefix + ".npz"
 
 
 def match_panel(locus_df, panel):
@@ -86,8 +94,18 @@ def align_to_panel(locus_df, bim, ld):
     return out[ok].reset_index(drop=True), r[np.ix_(ok, ok)]
 
 
-def align_to_ukb(locus_df, panel, upper):
+def align_to_ukb(locus_df, panel, npz_path):
+    from scipy import sparse
+
     out, idx = match_panel(locus_df, panel)
-    # the files hold the upper triangle with a halved diagonal
-    r = upper[idx][:, idx].toarray()
+    place = np.full(len(panel), -1, dtype=np.int32)
+    place[idx] = np.arange(len(idx), dtype=np.int32)
+    wanted = place >= 0
+    # one array of the file is read at a time, because a dense window holds close to a billion entries
+    with np.load(npz_path) as z:
+        keep = wanted[z["row"]]
+        keep &= wanted[z["col"]]
+        rows, cols, data = (z[k][keep] for k in ("row", "col", "data"))
+    # the files hold one triangle with a halved diagonal
+    r = sparse.coo_matrix((data, (place[rows], place[cols])), shape=(len(idx), len(idx))).toarray()
     return out, r + r.T

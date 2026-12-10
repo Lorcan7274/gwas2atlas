@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from gwas2atlas import run
+from gwas2atlas import run, susie
 
 PLINK = shutil.which("plink") or shutil.which("plink1.9")
 HAS_SUSIE = bool(shutil.which("Rscript")) and subprocess.run(
@@ -44,12 +44,12 @@ def write_gwas(tmp_path, pos, z):
     return swap
 
 
-def run_config(tmp_path, finemap):
+def run_config(tmp_path, finemap, **extra):
     cfg = {
         "study_id": "SIM", "trait": "simulated", "out_dir": str(tmp_path / "out"),
         "allow_unverified_alleles": True,
         "sumstats": {"path": str(tmp_path / "gwas.tsv"), "n": N_GWAS, "columns": COLUMNS},
-        "finemap": finemap,
+        "finemap": finemap, **extra,
     }
     (tmp_path / "cfg.yaml").write_text(yaml.safe_dump(cfg))
     run.main([str(tmp_path / "cfg.yaml")])
@@ -146,3 +146,47 @@ def test_prior_weights_reach_susie_and_unlisted_variants_are_left_out(tmp_path):
     assert a[a.GenomicLocus.isin(causal_loci(pos, swap))].pip.min() > 0.5
     fm = pd.read_parquet(tmp_path / "out" / "finemap" / "locus_chr1_1_3000001.parquet")
     assert pos[5] not in set(fm.pos) and len(fm) == N_SNPS - 1
+
+
+@needs_susie
+def test_a_listed_locus_is_fine_mapped_in_the_ukb_window_that_holds_it(tmp_path):
+    rng = np.random.default_rng(7)
+    _, r, z = simulate(rng)
+    pos = 1_000_000 + 1_000 * np.arange(N_SNPS)
+    write_ukb_windows(tmp_path, pos, r)
+    swap = write_gwas(tmp_path, pos, z)
+    # the listed locus stops between the two LD blocks, so only the first signal is inside it
+    (tmp_path / "loci.tsv").write_text("locus_id\tchrom\tstart\tend\nL7\t1\t1000000\t1059500\n")
+
+    a = run_config(tmp_path, {"method": "susie", "ld": "ukb", "ld_dir": str(tmp_path), "ld_build": "hg38"},
+                   loci={"file": str(tmp_path / "loci.tsv")})
+    first, second = sorted(causal_loci(pos, swap), key=lambda g: int(g.split(":")[1]))
+    assert first in set(a.GenomicLocus) and second not in set(a.GenomicLocus)
+    assert set(a.studyLocusId.str.replace(r"_\d+$", "", regex=True)) == {"SIM_L7"}
+
+
+@needs_susie
+@pytest.mark.parametrize("estimate", [False, True])
+def test_the_r_script_gives_what_susie_rss_gives(tmp_path, estimate):
+    rng = np.random.default_rng(7)
+    _, r, z = simulate(rng)
+    r = r.astype(np.float32)
+    weights = np.linspace(1, 3, N_SNPS)
+    pip, cs, s = susie.run_susie(z, r, N_GWAS, str(tmp_path / "x"), prior_weights=weights,
+                                 estimate_residual_variance=estimate)
+    np.savetxt(tmp_path / "r.txt", r, fmt="%.9g")
+    np.savetxt(tmp_path / "w.txt", weights / weights.sum())
+    code = f"""
+        library(susieR); z <- scan("{tmp_path}/x.z.txt", quiet = TRUE)
+        R <- as.matrix(read.table("{tmp_path}/r.txt")); dimnames(R) <- NULL
+        f <- susie_rss(z, R, n = {N_GWAS}, L = 10, prior_weights = scan("{tmp_path}/w.txt", quiet = TRUE),
+                       estimate_residual_variance = {str(estimate).upper()})
+        cs <- rep(NA, length(z)); for (i in seq_along(f$sets$cs)) cs[f$sets$cs[[i]]] <- i
+        write.table(data.frame(pip = f$pip, cs = cs), "{tmp_path}/ref.tsv", sep = "\\t", row.names = FALSE)
+        cat(estimate_s_rss(z, R, n = {N_GWAS}), file = "{tmp_path}/ref_s.txt")
+    """
+    subprocess.run(["Rscript", "-e", code], check=True, capture_output=True)
+    ref = pd.read_csv(tmp_path / "ref.tsv", sep="\t")
+    assert np.allclose(pip, ref.pip, atol=1e-10)
+    assert np.array_equal(pd.Series(cs).fillna(0), ref.cs.fillna(0))
+    assert np.isclose(s, float((tmp_path / "ref_s.txt").read_text()), atol=1e-6)
