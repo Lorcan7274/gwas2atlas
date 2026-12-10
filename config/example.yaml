@@ -1,0 +1,32 @@
+study_id: MYGWAS_2026
+trait: Example trait
+out_dir: out/MYGWAS_2026
+
+sumstats:
+  path: /path/to/sumstats.tsv.gz
+  sep: "\t"
+  n: 250000              # or map a per-variant column to n below
+  columns:               # ours: theirs; positions must be GRCh38
+    chrom: CHR
+    pos: BP
+    ref: OTHER_ALLELE
+    alt: EFFECT_ALLELE
+    beta: BETA
+    se: SE
+
+genome_fasta: /path/to/hg38.fa.gz   # bgzip + .fai + .gzi
+
+loci:
+  p_threshold: 5.0e-8
+  gap: 250000            # significant variants closer than this share a locus
+  pad: 250000            # flank added to each side
+
+finemap:
+  method: susie          # susie (plink + susieR) or abf (one causal variant, no LD)
+  ld_bfile: /path/to/reference_panel_hg38
+  max_causal: 10
+  coverage: 0.95
+  max_ld_mismatch: 0.2   # loci above this are left out and reported
+
+pip_min: 0.001
+scored_variants: /path/to/opentargets_variants_GR38.txt   # optional
