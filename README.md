@@ -14,16 +14,28 @@ It does not contain the atlas pipeline, the Cherimoya models, or any data.
 
 Every stage runs, and `pytest` covers them, including one test that goes
 through `plink` and `susieR` on a simulated panel (skipped when either tool is
-missing). I also ran the `susie` method against a real 1000 Genomes panel:
-chromosome 22, 525 European samples, a simulated GWAS with two causal variants
-in a 1 Mb locus of 2,692 variants. Both variants came back in their own
-credible sets in about 20 seconds, and a copy of the same GWAS with 15% of
-signs flipped was left out by the LD check (s = 0.94 against a limit of 0.2).
-It has not been run on a real GWAS or on a cluster. `finemap.method: abf`
-runs the whole command with no LD and no R.
+missing).
 
-Not built yet: liftover (positions must already be GRCh38), submitting Slurm
-jobs, and starting the atlas pipeline once the tables are written.
+Two runs used a real 1000 Genomes panel (chromosome 22, 525 European samples):
+
+- A simulated GWAS with two causal variants in a 1 Mb locus of 2,692 variants.
+  Both came back in their own credible sets in about 20 seconds. A copy with
+  15% of signs flipped was left out by the LD check (s = 0.94 against a limit
+  of 0.2).
+- Chromosome 22 of a public platelet-count GWAS (GWAS Catalog GCST004603,
+  build 37, n = 166,066), starting from the build 37 file. Liftover, the
+  allele check against hg38 and fine-mapping took under 3 minutes and gave
+  7 loci, 18 credible sets and 68 variants. About 30% of the GWAS variants in
+  each locus were in the panel; the rest are not fine-mapped. One locus
+  returned 8 credible sets that leave out its lead variant, with s = 0.11.
+  That pattern usually means the panel does not fit the GWAS well enough, and
+  the 0.2 limit did not catch it, so read loci with many sets with care.
+
+Nothing has been run on a cluster. `finemap.method: abf` runs the whole
+command with no LD and no R.
+
+Not built yet: per-locus parallel jobs, and scoring or enrichment themselves,
+which stay in the atlas pipeline (see `after` below).
 
 ## Install
 
@@ -39,6 +51,9 @@ The `susie` method also needs `plink` 1.9 on the path and R with `susieR`.
 gwas2atlas config/example.yaml
 ```
 
+On Slurm, `sbatch scripts/gwas2atlas.sbatch config/example.yaml` runs the same
+command as a CPU job; set `SETUP` to whatever loads your environment.
+
 Copy `config/example.yaml` and edit it for your GWAS. Each stage writes into
 `out_dir`, and a rerun reuses the cleaned summary statistics and any locus
 already fine-mapped.
@@ -47,10 +62,18 @@ already fine-mapped.
 
 | Stage | What it does | Writes |
 |---|---|---|
-| 1 sumstats | Keeps autosomal biallelic SNVs, computes Z, and makes `ref` the hg38 base, re-signing the effect where the alleles were swapped | `sumstats.parquet` |
+| 1 sumstats | Lifts positions to GRCh38 if `sumstats.chain` is set, keeps autosomal biallelic SNVs, computes Z, and makes `ref` the hg38 base, re-signing the effect where the alleles were swapped | `sumstats.parquet` |
 | 2 loci | Merges genome-wide significant variants closer than `gap` into one locus and pads each side | `loci.tsv` |
 | 3 finemap | Per locus: LD from the reference panel with `plink`, then `susie_rss` | `finemap/locus_<id>.parquet` |
 | 4 tables | Keeps credible-set members with PIP of at least `pip_min` and writes the atlas inputs | the two tables below |
+| 5 after | Runs the shell commands listed under `after`, with `{variants}`, `{assignments}`, `{unscored}`, `{out_dir}` and `{study_id}` filled in | whatever they write |
+
+Stage 5 is how the next pipeline gets started, for example an `sbatch` line
+that scores the unscored variants or runs enrichment on the two tables. A
+command that fails stops the run.
+
+Liftover drops variants that do not map, map to another chromosome, or land
+on the opposite strand.
 
 Stage 1 stops if no genome FASTA is given, because every effect sign
 downstream depends on `ref` being the reference base. Set

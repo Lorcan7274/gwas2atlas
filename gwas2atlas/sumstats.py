@@ -43,6 +43,21 @@ def clean(df):
     return df.assign(_o=order).sort_values(["_o", "pos"]).drop(columns="_o").reset_index(drop=True)
 
 
+def liftover(df, chain_path):
+    """Move positions to the chain's target build, dropping variants that fail, change chromosome or change strand."""
+    from pyliftover import LiftOver
+
+    lo = LiftOver(chain_path)
+    new_pos = np.full(len(df), -1, dtype=np.int64)
+    for i, (c, p) in enumerate(zip(df.chrom, df.pos)):
+        hits = lo.convert_coordinate("chr" + c, p - 1)
+        if hits and len(hits) == 1 and hits[0][0] == "chr" + c and hits[0][2] == "+":
+            new_pos[i] = hits[0][1] + 1
+    out = clean(df.assign(pos=new_pos)[new_pos > 0])
+    out.attrs["n_unlifted"] = int(len(df) - len(out))
+    return out
+
+
 def orient_to_reference(df, fasta_path):
     import pysam
 

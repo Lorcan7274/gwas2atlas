@@ -6,7 +6,8 @@ sumstats:
   path: /path/to/sumstats.tsv.gz
   sep: "\t"
   n: 250000              # or map a per-variant column to n below
-  columns:               # ours: theirs; positions must be GRCh38
+  chain: null            # hg19ToHg38.over.chain.gz if positions are GRCh37; null if already GRCh38
+  columns:               # ours: theirs
     chrom: CHR
     pos: BP
     ref: OTHER_ALLELE
@@ -30,3 +31,8 @@ finemap:
 
 pip_min: 0.001
 scored_variants: /path/to/opentargets_variants_GR38.txt   # optional
+
+after: []                # shell commands run once the tables exist, e.g. the job that scores or enriches them
+# after:
+#   - sbatch --export=ALL,VARIANTS={variants},ASSIGN={assignments} /path/to/next_step.sbatch
+# placeholders: {study_id} {out_dir} {variants} {assignments} {unscored}

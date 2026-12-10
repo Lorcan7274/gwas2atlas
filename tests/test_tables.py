@@ -54,3 +54,12 @@ def test_the_command_runs_end_to_end_without_ld(tmp_path, toy_sumstats):
     assert a.studyLocusId.nunique() == 2
     assert set(a.GenomicLocus) == set(v.GenomicLocus)
     assert a.groupby("studyLocusId").pip.sum().between(0.9, 1.0 + 1e-9).all()
+
+
+def test_after_commands_get_the_output_paths(tmp_path):
+    from gwas2atlas import run
+
+    cfg = {"study_id": "S", "after": ["echo {variants} {assignments} > " + str(tmp_path / "seen.txt")]}
+    run.stage_after(cfg, tmp_path)
+    seen = (tmp_path / "seen.txt").read_text().split()
+    assert seen == [str(tmp_path / "S_variants_GR38.txt"), str(tmp_path / "S_assignments.parquet")]

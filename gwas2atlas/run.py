@@ -20,6 +20,10 @@ def stage_sumstats(cfg, out):
         return pd.read_parquet(path)
     s = cfg["sumstats"]
     df = sumstats.load_sumstats(s["path"], s["columns"], n=s.get("n"), sep=s.get("sep", "\t"))
+    chain = s.get("chain")
+    if chain:
+        df = sumstats.liftover(df, chain)
+        say(f"[1 sumstats] lifted to GRCh38 with {chain}; could not be lifted: {df.attrs['n_unlifted']:,}")
     fasta = cfg.get("genome_fasta")
     if fasta:
         df = sumstats.orient_to_reference(df, fasta)
@@ -75,6 +79,8 @@ def stage_finemap(cfg, out, table, in_loci):
         if mismatch is not None and mismatch > limit:
             flagged.append((locus.locus_id, mismatch))
             continue
+        if mismatch is not None:
+            say(f"[3 finemap] locus {locus.locus_id}: s = {mismatch:.2f}, {fm.cs.nunique()} credible sets")
         fm.to_parquet(done, index=False)
         parts.append(fm)
     for locus_id, mismatch in flagged:
@@ -101,6 +107,20 @@ def stage_tables(cfg, out, finemapped):
         say(f"[4 tables] {len(new):,} of these are not in {scored} and still need scoring")
 
 
+def stage_after(cfg, out):
+    name = cfg["study_id"]
+    paths = {
+        "study_id": name, "out_dir": out,
+        "variants": out / f"{name}_variants_GR38.txt",
+        "assignments": out / f"{name}_assignments.parquet",
+        "unscored": out / f"{name}_unscored_GR38.txt",
+    }
+    for template in cfg.get("after", []):
+        command = template.format(**paths)
+        say(f"[5 after] {command}")
+        subprocess.run(command, shell=True, check=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="gwas2atlas", description="Fine-map one GWAS and write the atlas input tables")
     ap.add_argument("config", help="YAML file describing one GWAS")
@@ -111,6 +131,7 @@ def main(argv=None):
     df = stage_sumstats(cfg, out)
     table, in_loci = stage_loci(cfg, out, df)
     stage_tables(cfg, out, stage_finemap(cfg, out, table, in_loci))
+    stage_after(cfg, out)
 
 
 if __name__ == "__main__":
