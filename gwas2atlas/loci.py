@@ -1,12 +1,17 @@
 import pandas as pd
 from scipy.stats import norm
 
+# GRCh37 regions the Sniff paper leaves out of every step: the MHC and two long-range LD regions
+LONG_RANGE_LD_HG19 = [("6", 25_500_000, 33_500_000), ("8", 8_000_000, 12_000_000), ("11", 46_000_000, 57_000_000)]
+
+
+def significant(df, p_threshold):
+    return df[df.z.abs() >= norm.isf(p_threshold / 2)]
+
 
 def define_loci(df, p_threshold=5e-8, gap=250_000, pad=250_000):
-    z_min = norm.isf(p_threshold / 2)
-    sig = df[df.z.abs() >= z_min]
     rows = []
-    for chrom, g in sig.groupby("chrom", sort=False):
+    for chrom, g in significant(df, p_threshold).groupby("chrom", sort=False):
         pos = g.pos.sort_values()
         block = (pos.diff() > gap).cumsum()
         for _, p in pos.groupby(block):
@@ -16,11 +21,26 @@ def define_loci(df, p_threshold=5e-8, gap=250_000, pad=250_000):
     return loci
 
 
-def assign_loci(df, loci):
-    parts = []
-    for locus in loci.itertuples():
-        inside = df[(df.chrom == locus.chrom) & df.pos.between(locus.start, locus.end)]
-        parts.append(inside.assign(locus_id=locus.locus_id))
-    if not parts:
-        return df.iloc[0:0].assign(locus_id=pd.Series(dtype="int64"))
-    return pd.concat(parts, ignore_index=True)
+def define_windows(df, p_threshold=5e-8, size=3_000_000, stride=1_000_000):
+    """Every tiled window (start = 1 + k * stride, as PolyFun lays them out) that holds a significant variant."""
+    rows = []
+    for chrom, g in significant(df, p_threshold).groupby("chrom", sort=False):
+        counts = {}
+        for pos in g.pos:
+            for k in range(max(0, -(-(pos - 1 - size) // stride)), (pos - 1) // stride + 1):
+                counts[k] = counts.get(k, 0) + 1
+        for k in sorted(counts):
+            start = 1 + k * stride
+            rows.append((f"chr{chrom}_{start}_{start + size}", chrom, start, start + size, counts[k]))
+    return pd.DataFrame(rows, columns=["locus_id", "chrom", "start", "end", "n_significant"])
+
+
+def drop_regions(df, regions):
+    inside = pd.Series(False, index=df.index)
+    for chrom, start, end in regions:
+        inside |= (df.chrom == str(chrom)) & df.pos.between(start, end)
+    return df[~inside].reset_index(drop=True)
+
+
+def in_locus(df, locus):
+    return df[(df.chrom == locus.chrom) & df.pos.between(locus.start, locus.end)]

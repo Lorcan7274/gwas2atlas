@@ -13,14 +13,15 @@ def frame(**over):
     return pd.DataFrame(base)
 
 
-def test_clean_keeps_autosomal_biallelic_snvs():
+def test_clean_keeps_autosomal_snvs_and_indels():
     out = sumstats.clean(frame())
-    assert list(out.pos) == [10, 50]
-    assert np.allclose(out.z, [2.0, -2.0])
+    assert list(out.pos) == [10, 20, 50]
+    assert np.allclose(out.z, [2.0, 2.0, -2.0])
+    assert list(sumstats.snvs(out).pos) == [10, 50]
 
 
 def test_orient_swaps_and_resigns_when_effect_allele_is_reference():
-    df = sumstats.clean(frame())
+    df = sumstats.snvs(sumstats.clean(frame()))
     out = sumstats.orient(df, np.array(["G", "T"]))
     first = out[out.pos == 10].iloc[0]
     assert (first.ref, first.alt, first.z) == ("G", "A", -2.0)
@@ -28,7 +29,7 @@ def test_orient_swaps_and_resigns_when_effect_allele_is_reference():
 
 
 def test_orient_drops_variants_matching_neither_allele():
-    df = sumstats.clean(frame())
+    df = sumstats.snvs(sumstats.clean(frame()))
     out = sumstats.orient(df, np.array(["C", "T"]))
     assert list(out.pos) == [50]
     assert out.attrs["n_dropped"] == 1
@@ -40,3 +41,25 @@ def test_load_reports_a_missing_column(tmp_path):
     cols = dict(chrom="chrom", pos="pos", ref="ref", alt="alt", beta="beta", se="SE")
     with pytest.raises(ValueError, match="no column"):
         sumstats.load_sumstats(path, cols, n=1000)
+
+
+def test_orient_works_without_a_beta_column():
+    df = sumstats.snvs(sumstats.clean(frame())).drop(columns=["beta", "se"])
+    out = sumstats.orient(df, np.array(["G", "T"]))
+    assert out[out.pos == 10].z.iloc[0] == -2.0
+
+
+def test_quality_filter_uses_whichever_frequency_column_is_mapped():
+    df = frame().assign(eaf=[0.5, 0.5, 0.5, 0.5, 0.9995], info=[0.9, 0.9, 0.9, 0.9, 0.9])
+    assert list(sumstats.filter_quality(df, min_maf=0.001, min_info=0.6).pos) == [10, 20, 30, 40]
+    assert len(sumstats.filter_quality(frame(), min_maf=0.001, min_info=0.6)) == 5
+
+
+def test_liftover_moves_positions_and_drops_the_unmapped(tmp_path):
+    pytest.importorskip("pyliftover")
+    chain = tmp_path / "toy.chain"
+    chain.write_text("chain 1000 chr1 1000 + 0 500 chr1 1100 + 100 600 1\n500\n\n")
+    df = pd.DataFrame({"chrom": ["1", "1", "2"], "pos": [10, 900, 10], "ref": "A", "alt": "G", "z": 1.0})
+    out = sumstats.liftover(df, str(chain))
+    assert list(out.pos) == [110]
+    assert out.attrs["n_unlifted"] == 2

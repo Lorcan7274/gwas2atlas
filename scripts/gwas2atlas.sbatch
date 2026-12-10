@@ -3,7 +3,7 @@
 # CPU only. Each locus is checkpointed, so resubmitting after a timeout continues where it stopped.
 #SBATCH --job-name=gwas2atlas
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=32G
+#SBATCH --mem=64G
 #SBATCH --time=08:00:00
 #SBATCH --output=gwas2atlas_%j.out
 

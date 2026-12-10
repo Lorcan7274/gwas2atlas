@@ -23,3 +23,29 @@ def test_plink_command_names_the_region():
     cmd = ld.plink_command("panel", locus, "out/locus_1")
     assert cmd[cmd.index("--chr") + 1] == "7"
     assert cmd[cmd.index("--to-bp") + 1] == "99"
+
+
+def test_ukb_window_is_read_symmetrised_and_flipped(tmp_path):
+    from scipy import sparse
+
+    full = np.array([[1.0, 0.5, 0.2], [0.5, 1.0, -0.3], [0.2, -0.3, 1.0]], dtype=np.float32)
+    upper = np.triu(full)
+    np.fill_diagonal(upper, 0.5)
+    prefix = str(tmp_path / "chr1_1_3000001")
+    sparse.save_npz(prefix + ".npz", sparse.coo_matrix(upper))
+    pd.DataFrame({"rsid": list("abc"), "chromosome": 1, "position": [100, 200, 300],
+                  "allele1": ["A", "C", "G"], "allele2": ["G", "T", "A"]}).to_csv(
+        prefix + ".gz", sep=" ", index=False)
+    locus = pd.DataFrame({"chrom": "1", "pos": [100, 300, 999], "ref": ["G", "G", "A"],
+                          "alt": ["A", "A", "C"], "z": [2.0, 3.0, 4.0]})
+    out, r = ld.align_to_ukb(locus, *ld.read_ukb_window(prefix))
+    assert list(out.pos) == [100, 300]
+    assert list(out.z_panel) == [2.0, -3.0]
+    assert np.allclose(r, [[1.0, 0.2], [0.2, 1.0]])
+
+
+def test_a_cached_ukb_window_is_not_downloaded_again(tmp_path):
+    locus = pd.Series({"chrom": "1", "start": 1, "end": 3_000_001})
+    for ext in (".gz", ".npz"):
+        (tmp_path / f"chr1_1_3000001{ext}").write_bytes(b"")
+    assert ld.fetch_ukb_window(tmp_path, locus, url="http://unreachable.invalid") == str(tmp_path / "chr1_1_3000001")

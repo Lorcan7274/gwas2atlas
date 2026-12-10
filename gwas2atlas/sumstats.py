@@ -2,11 +2,12 @@ import numpy as np
 import pandas as pd
 
 AUTOSOMES = [str(i) for i in range(1, 23)]
-ACGT = set("ACGT")
+ALLELE = "[ACGT]+"
 REQUIRED = ["chrom", "pos", "ref", "alt", "beta", "se"]
+KEY = ["chrom", "pos", "ref", "alt"]
 
 
-def load_sumstats(path, columns, n=None, sep="\t"):
+def load_sumstats(path, columns, n=None, sep="\t", min_maf=None, min_info=None):
     missing = [k for k in REQUIRED if k not in columns]
     if missing:
         raise ValueError(f"config columns is missing: {', '.join(missing)}")
@@ -22,15 +23,27 @@ def load_sumstats(path, columns, n=None, sep="\t"):
         if n is None:
             raise ValueError("give a sample size: a column mapped to n, or n in the config")
         df["n"] = n
-    return clean(df)
+    return clean(filter_quality(df, min_maf, min_info))
+
+
+def filter_quality(df, min_maf=None, min_info=None):
+    keep = pd.Series(True, index=df.index)
+    if min_maf is not None:
+        if "maf" in df.columns:
+            keep &= df.maf >= min_maf
+        elif "eaf" in df.columns:
+            keep &= np.minimum(df.eaf, 1 - df.eaf) >= min_maf
+    if min_info is not None and "info" in df.columns:
+        keep &= df["info"] >= min_info
+    return df[keep]
 
 
 def clean(df):
     keep = (
         df.chrom.isin(AUTOSOMES)
         & df.pos.notna()
-        & df.ref.isin(ACGT)
-        & df.alt.isin(ACGT)
+        & df.ref.str.fullmatch(ALLELE, na=False)
+        & df.alt.str.fullmatch(ALLELE, na=False)
         & (df.ref != df.alt)
         & df.beta.notna()
         & (df.se > 0)
@@ -38,9 +51,13 @@ def clean(df):
     df = df[keep].copy()
     df["pos"] = df.pos.astype(np.int64)
     df["z"] = df.beta / df.se
-    df = df.drop_duplicates(["chrom", "pos", "ref", "alt"], keep=False)
+    df = df.drop_duplicates(KEY, keep=False)
     order = df.chrom.map({c: i for i, c in enumerate(AUTOSOMES)})
     return df.assign(_o=order).sort_values(["_o", "pos"]).drop(columns="_o").reset_index(drop=True)
+
+
+def snvs(df):
+    return df[(df.ref.str.len() == 1) & (df.alt.str.len() == 1)]
 
 
 def liftover(df, chain_path):
@@ -53,7 +70,7 @@ def liftover(df, chain_path):
         hits = lo.convert_coordinate("chr" + c, p - 1)
         if hits and len(hits) == 1 and hits[0][0] == "chr" + c and hits[0][2] == "+":
             new_pos[i] = hits[0][1] + 1
-    out = clean(df.assign(pos=new_pos)[new_pos > 0])
+    out = df.assign(pos=new_pos)[new_pos > 0].drop_duplicates(KEY, keep=False).reset_index(drop=True)
     out.attrs["n_unlifted"] = int(len(df) - len(out))
     return out
 
@@ -67,7 +84,7 @@ def orient_to_reference(df, fasta_path):
         fa.fetch(c if c in names else "chr" + c, p - 1, p).upper()
         for c, p in zip(df.chrom, df.pos)
     ]
-    return orient(df, np.array(base))
+    return orient(df, np.array(base, dtype=object))
 
 
 def orient(df, genome_base):
@@ -75,7 +92,8 @@ def orient(df, genome_base):
     swapped = (df.alt.values == genome_base) & (df.ref.values != genome_base)
     matches = df.ref.values == genome_base
     df.loc[swapped, ["ref", "alt"]] = df.loc[swapped, ["alt", "ref"]].values
-    df.loc[swapped, ["beta", "z"]] *= -1
+    signed = [c for c in ("beta", "z") if c in df.columns]
+    df.loc[swapped, signed] *= -1
     kept = df[matches | swapped].reset_index(drop=True)
     kept.attrs["n_swapped"] = int(swapped.sum())
     kept.attrs["n_dropped"] = int(len(df) - len(kept))

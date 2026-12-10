@@ -6,10 +6,9 @@ from gwas2atlas import loci
 def test_two_signals_give_two_padded_loci(toy_sumstats):
     table = loci.define_loci(toy_sumstats, gap=250_000, pad=100_000)
     assert list(table.chrom) == ["1", "2"]
-    in_loci = loci.assign_loci(toy_sumstats, table)
-    assert set(in_loci.chrom) == {"1", "2"}
-    assert in_loci.groupby("locus_id").z.apply(lambda z: z.abs().max()).min() > 5.45
     for locus in table.itertuples():
+        inside = loci.in_locus(toy_sumstats, locus)
+        assert set(inside.chrom) == {locus.chrom} and inside.z.abs().max() > 5.45
         assert locus.start < locus.end and locus.n_significant >= 1
 
 
@@ -18,3 +17,23 @@ def test_distant_hits_on_one_chromosome_are_split(toy_sumstats):
     both = pd.concat([toy_sumstats, far], ignore_index=True)
     table = loci.define_loci(both)
     assert (table.chrom == "1").sum() == 2
+
+
+def test_windows_are_the_tiled_ones_that_hold_a_hit():
+    df = pd.DataFrame({"chrom": ["22", "22", "22"], "pos": [43_389_990, 43_400_000, 10_000_000],
+                       "z": [-11.2, 9.0, 1.0]})
+    table = loci.define_windows(df)
+    assert list(table.locus_id) == ["chr22_41000001_44000001", "chr22_42000001_45000001", "chr22_43000001_46000001"]
+    assert (table.n_significant == 2).all()
+    assert (table.end - table.start == 3_000_000).all()
+
+
+def test_a_hit_near_the_chromosome_start_gets_no_negative_window():
+    table = loci.define_windows(pd.DataFrame({"chrom": ["1"], "pos": [500_000], "z": [8.0]}))
+    assert list(table.start) == [1]
+
+
+def test_drop_regions_removes_the_mhc():
+    df = pd.DataFrame({"chrom": ["6", "6", "8"], "pos": [30_000_000, 40_000_000, 30_000_000], "z": 1.0})
+    out = loci.drop_regions(df, loci.LONG_RANGE_LD_HG19)
+    assert list(zip(out.chrom, out.pos)) == [("6", 40_000_000), ("8", 30_000_000)]

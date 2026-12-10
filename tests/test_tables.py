@@ -21,7 +21,7 @@ def test_assignments_keep_credible_set_members_above_the_floor():
     assert (a.study_n_sets == 2).all()
 
 
-def test_variant_table_matches_the_layout_01d_writes():
+def test_variant_table_matches_the_layout_the_atlas_reads():
     kept, _ = tables.build_assignments(finemapped(), "S1", "Trait")
     v = tables.build_variants(kept)
     assert list(v.columns) == tables.VARIANT_COLUMNS

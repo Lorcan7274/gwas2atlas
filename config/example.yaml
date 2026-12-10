@@ -6,7 +6,9 @@ sumstats:
   path: /path/to/sumstats.tsv.gz
   sep: "\t"
   n: 250000              # or map a per-variant column to n below
-  chain: null            # hg19ToHg38.over.chain.gz if positions are GRCh37; null if already GRCh38
+  chain: null            # chain file that moves positions to the LD build, if they are on another one
+  min_maf: 0.001         # applied when a maf or eaf column is mapped below
+  min_info: 0.6          # applied when an info column is mapped below
   columns:               # ours: theirs
     chrom: CHR
     pos: BP
@@ -14,20 +16,23 @@ sumstats:
     alt: EFFECT_ALLELE
     beta: BETA
     se: SE
+    eaf: EAF
+    info: INFO
 
-genome_fasta: /path/to/hg38.fa.gz   # bgzip + .fai + .gzi
+genome_fasta: /path/to/hg38.fa.gz                 # bgzip + .fai + .gzi
+output_chain: /path/to/hg19ToHg38.over.chain.gz   # required whenever the LD build is not GRCh38
 
 loci:
-  p_threshold: 5.0e-8
-  gap: 250000            # significant variants closer than this share a locus
-  pad: 250000            # flank added to each side
+  p_threshold: 5.0e-8    # a window or locus is fine-mapped if it holds a variant below this
 
 finemap:
-  method: susie          # susie (plink + susieR) or abf (one causal variant, no LD)
-  ld_bfile: /path/to/panels/1000G_EUR   # from scripts/build_1000g_panel.sh
+  method: susie
+  ld: ukb                # UK Biobank LD in 3 Mb windows, GRCh37; the summary statistics must be GRCh37 too
+  ld_dir: /path/to/ukb_ld   # each window is downloaded here on first use, then reused
+  priors: []             # PolyFun per-SNP files (CHR BP A1 A2 SNPVAR), {chrom} allowed in the path; empty gives every variant the same prior
   max_causal: 10
   coverage: 0.95
-  max_ld_mismatch: 0.2   # loci above this are left out and reported
+  max_ld_mismatch: 0.2   # windows above this are left out and reported; null skips the check
 
 pip_min: 0.001
 scored_variants: /path/to/opentargets_variants_GR38.txt   # optional
@@ -36,3 +41,13 @@ after: []                # shell commands run once the tables exist, e.g. the jo
 # after:
 #   - sbatch --export=ALL,VARIANTS={variants},ASSIGN={assignments} /path/to/next_step.sbatch
 # placeholders: {study_id} {out_dir} {variants} {assignments} {unscored}
+
+# To convert results PolyFun has already produced (sumstats and loci are then not read):
+# finemap:
+#   method: polyfun
+#   results: ["/path/to/polyfun_output/mytrait.*.txt.gz"]
+
+# To use a plink reference panel on GRCh38 instead (no output_chain; loci also takes gap and pad, 250000 each):
+# finemap:
+#   method: susie
+#   ld_bfile: /path/to/panels/1000G_EUR   # from scripts/build_1000g_panel.sh
