@@ -30,7 +30,8 @@ finemap:
   method: susie
   ld: ukb                # UK Biobank LD in 3 Mb windows, GRCh37; the summary statistics must be GRCh37 too
   ld_dir: /path/to/ukb_ld   # each window is downloaded here on first use, then reused
-  priors: []             # PolyFun per-SNP files (CHR BP A1 A2 SNPVAR), {chrom} allowed in the path; empty gives every variant the same prior
+  priors: []             # empty gives every variant the same prior; for PolyFun's, list its snpvar_meta.chr1_7.parquet and
+                         # snpvar_meta.chr8_22.parquet, or per-SNP files from your own PolyFun run ({chrom} allowed in the path)
   max_causal: 10
   coverage: 0.95
   estimate_residual_variance: false   # PolyFun uses true; turn it on for a UK Biobank GWAS

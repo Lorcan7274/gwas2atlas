@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 import yaml
 
 from gwas2atlas import polyfun, run
@@ -55,3 +56,12 @@ def test_polyfun_results_become_atlas_tables_without_the_indel(tmp_path):
     a = pd.read_parquet(tmp_path / "out" / "PF_assignments.parquet")
     assert list(a.GenomicLocus) == ["chr22:100:A:C", "chr22:200:C:T", "chr22:400:A:G"]
     assert list(a.studyLocusId) == ["PF_chr22_1_3000001_1", "PF_chr22_1_3000001_1", "PF_chr22_1000001_4000001_2"]
+
+
+def test_precomputed_priors_are_raised_to_a_hundredth_of_the_largest_in_any_file(tmp_path):
+    paths = (str(tmp_path / "snpvar_meta.chr1_7.parquet"), str(tmp_path / "snpvar_meta.chr8_22.parquet"))
+    pd.DataFrame({"CHR": 1, "BP": [10, 20, 30], "SNP": "rs", "A1": "A", "A2": "G",
+                  "snpvar_bin": [2e-6, 0.0, 5e-9]}).to_parquet(paths[0])
+    pd.DataFrame({"CHR": 8, "BP": [10], "SNP": "rs", "A1": "A", "A2": "G", "snpvar_bin": [1e-5]}).to_parquet(paths[1])
+    out = polyfun.read_priors(paths, "1")
+    assert list(out.pos) == [10, 20, 30] and list(out.prior) == pytest.approx([2e-6, 1e-7, 1e-7])

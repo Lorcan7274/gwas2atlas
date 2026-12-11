@@ -33,11 +33,29 @@ def read_results(paths, pip_min=0.0):
     return pd.concat(parts, ignore_index=True)
 
 
+def prior_column(path):
+    if str(path).endswith(".parquet"):
+        import pyarrow.parquet as pq
+
+        names = pq.read_schema(path).names
+    else:
+        names = pd.read_csv(path, sep=r"\s+", nrows=0).columns
+    return "SNPVAR" if "SNPVAR" in names else "snpvar_bin"
+
+
 @lru_cache(maxsize=2)
 def read_priors(paths, chrom):
-    """Per-SNP prior causal weights from PolyFun (CHR BP A1 A2 SNPVAR) for one chromosome."""
-    d = pd.concat([read_table(p, ["CHR", "BP", "A1", "A2", "SNPVAR"], chrom) for p in paths], ignore_index=True)
-    return pd.DataFrame({"chrom": d.CHR.astype(str), "pos": d.BP, "p1": d.A1, "p2": d.A2, "prior": d.SNPVAR})
+    """Per-SNP prior causal weights for one chromosome: SNPVAR from a PolyFun run, or snpvar_bin from the snpvar_meta files PolyFun ships."""
+    parts, largest = [], 0.0
+    for path in paths:
+        column = prior_column(path)
+        parts.append(read_table(path, ["CHR", "BP", "A1", "A2", column], chrom).rename(columns={column: "SNPVAR"}))
+        if column == "snpvar_bin":
+            largest = max(largest, read_table(path, [column])[column].max())
+    d = pd.concat(parts, ignore_index=True)
+    # as PolyFun's extract_snpvar.py does, the shipped values are raised to a hundredth of the largest in the genome
+    prior = d.SNPVAR.clip(lower=largest / 100)
+    return pd.DataFrame({"chrom": d.CHR.astype(str), "pos": d.BP, "p1": d.A1, "p2": d.A2, "prior": prior})
 
 
 def attach_priors(g, priors):
