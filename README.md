@@ -133,25 +133,30 @@ result.
 The test was the European-ancestry PTSD GWAS of
 [Nievergelt et al. (2024)](https://doi.org/10.1038/s41588-024-01707-9). Its
 authors fine-mapped their own loci, about 180 kb wide, with PolyFun's priors,
-UK Biobank LD and at most two causal variants per locus.
+UK Biobank LD and at most two causal variants per locus. They report a
+credible set at 67 loci. The defaults fine-map 3 Mb windows, use no priors
+and allow ten causal variants.
 
-Given those settings (`loci.file`, `priors`, `max_causal: 2`,
-`estimate_residual_variance: true`), the command found a credible set at the
-same 67 loci as the authors. All 2,069 PIPs in their Supplementary Table 12
-came out within 0.0013 of the published values.
-
-The defaults fine-map 3 Mb windows, use no priors and allow ten causal
-variants. On the same GWAS they give:
-
-| Settings | Loci that keep a credible set | Loci where the highest-PIP variant is the published one |
+| Settings | Loci with a credible set | Loci where the highest-PIP variant is the published one |
 |---|---|---|
-| Defaults | 54 of 67 | 17 of 54 |
-| Defaults with `priors` | 49 of 67 | 45 of 49 |
+| The authors' settings | 67 of 67 | 65 of 66 |
+| Defaults with `priors` | 49 of 67 | 44 of 48 |
+| Defaults | 54 of 67 | 17 of 53 |
+
+The last column counts the loci in each row that have a credible set and
+appear in the authors' Supplementary Table 12. That table lists variants for
+66 of the 67 loci.
+
+The authors' settings are `loci.file`, `priors`, `max_causal: 2` and
+`estimate_residual_variance: true`. With them, all 2,069 PIPs in the
+published table came out within 0.0013 of the published values. At the one
+locus where the highest-PIP variant differs, the published table leaves out
+the variant that the command ranks highest.
 
 The priors decide which variant gets the highest PIP. The window width
 decides whether a weak signal gets a credible set at all. All 18 loci that
-lose their set with `priors` on get it back when the window is narrowed to
-the published locus and nothing else changes.
+have no set in the second row get one when the window is narrowed to the
+published locus and nothing else changes.
 
 On a single window, the command also gives the same PIPs and credible sets as
 PolyFun's own `finemapper.py`.
