@@ -118,14 +118,21 @@ and at most two causal variants per locus.
 
 With those settings (`loci.file`, `priors`, `max_causal: 2`,
 `estimate_residual_variance: true`), the command found a credible set at the
-same 67 loci as the paper, and all 2,069 PIPs in its Supplementary Table 12
-came out within 0.0013 of the published values. On one window, the command
-also gives the same PIPs and credible sets as PolyFun's `finemapper.py`.
+same 67 loci as the authors, and all 2,069 PIPs in their Supplementary
+Table 12 came out within 0.0013 of the published values. On one window, the
+command also gives the same PIPs and credible sets as PolyFun's
+`finemapper.py`.
 
-The defaults give a different result: 54 of the 67 loci keep a credible set,
-and the variant with the highest PIP is the paper's at 17 of them. Dropping
-the priors alone changes that variant at 46 loci, and 11 loci with weak
-signals lose their credible set in the 3 Mb windows.
+The defaults give a different result on that GWAS:
+
+| | Loci that keep a credible set | Highest-PIP variant is the published one |
+|---|---|---|
+| Defaults | 54 of 67 | 17 of 54 |
+| Defaults with `priors` | 49 of 67 | 45 of 49 |
+
+The loci that lose their set have the weaker signals. Of the 13 lost under
+the defaults, 11 keep their set when the same settings run on the published
+loci, which are about 180 kb wide against the 3 Mb of a default window.
 
 Untested: a cluster run, a frequency floor of 0.001, and the atlas scorer.
 
