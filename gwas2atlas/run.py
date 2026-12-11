@@ -135,9 +135,26 @@ def stage_finemap(cfg, out, table, df):
     say(f"[3 finemap] {len(parts):,} loci fine-mapped, {len(flagged):,} left out")
     if not parts:
         return df.iloc[0:0].assign(pip=pd.Series(dtype=float), cs=pd.Series(dtype=float), locus_id=None)
-    # windows overlap, so each variant keeps the result from the window it sits nearest the middle of
-    both = pd.concat(parts, ignore_index=True).sort_values("from_centre", kind="stable")
-    return both.drop_duplicates(sumstats.KEY).sort_index().reset_index(drop=True)
+    return merge_windows(parts)
+
+
+def merge_windows(parts):
+    """One row per variant: its result from the window it sits nearest the middle of, with each credible set kept whole."""
+    both = pd.concat(parts, ignore_index=True)
+    both["_variant"] = both.groupby(sumstats.KEY, sort=False).ngroup()
+    home = both.sort_values("from_centre", kind="stable").drop_duplicates("_variant")
+    members = both[both.cs.notna()]
+    leads = members.loc[members.groupby(["locus_id", "cs"]).pip.idxmax()]
+    # a set counts in the window its strongest variant is most central to; of two that share a variant, the more central stays
+    leads = leads[leads.index.isin(home.index)].sort_values("from_centre", kind="stable")
+    whole, taken = [], set()
+    for lead in leads.itertuples():
+        rows = members[(members.locus_id == lead.locus_id) & (members.cs == lead.cs)]
+        if taken.isdisjoint(rows._variant):
+            whole.append(rows)
+            taken.update(rows._variant)
+    rest = home[~home._variant.isin(taken)].assign(cs=float("nan"))
+    return pd.concat(whole + [rest]).sort_index().drop(columns="_variant").reset_index(drop=True)
 
 
 def to_hg38(cfg, kept):
