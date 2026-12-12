@@ -87,7 +87,10 @@ def finemap_locus(cfg, work, locus, g):
     prefix = str(work / f"locus_{locus.locus_id}")
     n_before = len(g)
     if n_before < 2:
-        say(f"[3 finemap] locus {locus.locus_id}: fewer than two variants in the summary statistics, skipped")
+        left_out = f.get("exclude", loci.LONG_RANGE_LD_HG19) if f.get("ld") == "ukb" else []
+        where = ("outside the regions left out for long-range LD" if loci.overlaps(locus, left_out)
+                 else "in the summary statistics")
+        say(f"[3 finemap] locus {locus.locus_id}: fewer than two variants {where}, skipped")
         return None, None
     g, r = load_ld(f, prefix, locus, g)
     if g is None:

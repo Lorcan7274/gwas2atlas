@@ -190,3 +190,25 @@ def test_the_r_script_gives_what_susie_rss_gives(tmp_path, estimate):
     assert np.allclose(pip, ref.pip, atol=1e-10)
     assert np.array_equal(pd.Series(cs).fillna(0), ref.cs.fillna(0))
     assert np.isclose(s, float((tmp_path / "ref_s.txt").read_text()), atol=1e-6)
+
+
+@needs_susie
+def test_a_variant_in_two_sets_keeps_the_first(tmp_path):
+    load = np.array([0.9, 0.88, 0.95, 0.85, 0.8, 0.7])
+    r = np.outer(load, load)
+    np.fill_diagonal(r, 1)
+    z = np.sqrt(N_GWAS) * r @ np.array([0.03, 0.03, 0, 0, 0, 0])
+    _, cs, _ = susie.run_susie(z, r, N_GWAS, str(tmp_path / "x"), max_causal=2, coverage=0.9993)
+    np.savetxt(tmp_path / "r.txt", r.astype(np.float32), fmt="%.9g")
+    code = f"""
+        library(susieR); z <- scan("{tmp_path}/x.z.txt", quiet = TRUE)
+        R <- as.matrix(read.table("{tmp_path}/r.txt")); dimnames(R) <- NULL
+        sets <- susie_rss(z, R, n = {N_GWAS}, L = 2, coverage = 0.9993)$sets$cs
+        write.table(sapply(sets, function(s) seq_along(z) %in% s) + 0, "{tmp_path}/sets.txt",
+                    row.names = FALSE, col.names = FALSE)
+    """
+    subprocess.run(["Rscript", "-e", code], check=True, capture_output=True)
+    member = np.loadtxt(tmp_path / "sets.txt", ndmin=2)
+    assert (member.sum(axis=1) > 1).any()
+    first = np.where(member.any(axis=1), member.argmax(axis=1) + 1.0, np.nan)
+    assert np.array_equal(cs, first, equal_nan=True)

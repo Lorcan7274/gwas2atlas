@@ -35,7 +35,8 @@ fit <- susie_suff_stat(XtX = X, Xty = sqrt(n - 1) * z, yty = n - 1, n = n, L = a
 X <- unclass(X) / (n - 1)
 sets <- susie_get_cs(fit, Xcorr = X, coverage = as.numeric(a[5]), check_symmetric = FALSE)
 cs <- rep(NA_integer_, m)
-for (i in seq_along(sets$cs)) cs[sets$cs[[i]]] <- i
+# a variant in two sets keeps the first, which is the purer one, as PolyFun does
+for (i in rev(seq_along(sets$cs))) cs[sets$cs[[i]]] <- i
 
 write.table(data.frame(pip = susie_get_pip(fit), cs = cs), paste0(a[6], ".susie.tsv"),
             sep = "\t", quote = FALSE, row.names = FALSE)

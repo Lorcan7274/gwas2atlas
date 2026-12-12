@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pandas as pd
 
 from gwas2atlas import loci
@@ -37,6 +39,14 @@ def test_drop_regions_removes_the_mhc():
     df = pd.DataFrame({"chrom": ["6", "6", "8"], "pos": [30_000_000, 40_000_000, 30_000_000], "z": 1.0})
     out = loci.drop_regions(df, loci.LONG_RANGE_LD_HG19)
     assert list(zip(out.chrom, out.pos)) == [("6", 40_000_000), ("8", 30_000_000)]
+
+
+def test_a_locus_in_the_mhc_overlaps_the_dropped_regions():
+    mhc = SimpleNamespace(chrom="6", start=25_846_381, end=29_607_101)
+    elsewhere = SimpleNamespace(chrom="6", start=40_000_000, end=40_100_000)
+    assert loci.overlaps(mhc, loci.LONG_RANGE_LD_HG19)
+    assert not loci.overlaps(elsewhere, loci.LONG_RANGE_LD_HG19)
+    assert loci.overlaps(mhc, [[6, 29_000_000, 30_000_000]])
 
 
 def test_listed_loci_are_read_with_or_without_names(tmp_path):

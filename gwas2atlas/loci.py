@@ -51,5 +51,9 @@ def drop_regions(df, regions):
     return df[~inside].reset_index(drop=True)
 
 
+def overlaps(locus, regions):
+    return any(locus.chrom == str(chrom) and locus.start <= end and locus.end >= start for chrom, start, end in regions)
+
+
 def in_locus(df, locus):
     return df[(df.chrom == locus.chrom) & df.pos.between(locus.start, locus.end)]
