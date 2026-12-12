@@ -65,7 +65,8 @@ authors fine-mapped their own loci, about 180 kb wide, with UK Biobank LD and
 at most two causal variants per locus. They also used PolyFun's priors, which
 give each variant a prior probability of being causal from its functional
 annotation. They report a credible set at 67 loci. The defaults fine-map
-3 Mb windows, use no priors and allow ten causal variants.
+3 Mb windows, use no priors and allow ten causal variants. They also leave
+`estimate_residual_variance` off, and the authors' run had it on.
 
 | Settings | Loci with a credible set | Loci where the highest-PIP variant is the published one |
 |---|---|---|
@@ -73,16 +74,24 @@ annotation. They report a credible set at 67 loci. The defaults fine-map
 | Defaults with `priors` | 49 of 67 | 44 of 48 |
 | Defaults | 54 of 67 | 17 of 53 |
 
-The last column counts the loci in each row that have a credible set and
-appear in the authors' Supplementary Table 12, which lists variants for 66
-of the 67 loci.
+At each locus, the last column compares the highest-PIP variant in the
+command's credible sets with the highest-PIP variant in Supplementary
+Table 12, the authors' list of credible-set variants. Each row counts only
+the loci that have a credible set and appear in Table 12, which lists
+variants for 66 of the 67 loci.
 
-With the authors' settings, all 2,069 PIPs in that table came out within
-0.0013 of the published values. The table lists 2,069 of the 2,152 variants
-the authors count in their credible sets, so 83 PIPs cannot be checked. The
-one mismatch in the first row is such a case: the authors report 27 variants
-in that set, the table lists 23, and the variant the command ranks highest
-is not among them.
+With the authors' settings, the credible sets at each of the 67 loci hold
+as many variants as Supplementary Table 11 gives for that locus, 2,152 in
+all. Table 12 lists 2,069 of them, and the command's PIP for each is
+within 0.00001 of the published value.
+
+The other 83 variants have no published PIP. Table 12 lists only variants
+that also appear in Supplementary Table 10. That table holds the variants
+whose squared correlation (r²) with one of the authors' independent
+significant variants is at least 0.6 in the 1000 Genomes European panel.
+The one mismatch under the authors' settings is at a locus where the
+credible set has 27 variants and Table 12 lists 23. The variant the
+command ranks highest is one of the four left out.
 
 The priors decide which variant gets the highest PIP. The published analysis
 used them too, so this agreement cannot show which ranking is right.
@@ -91,8 +100,8 @@ The window width decides whether a weak signal gets a credible set at all.
 All 18 loci that have no set in the second row get one when the window is
 narrowed to the published locus and nothing else changes.
 
-On a single window, the command also gives the same PIPs and credible sets as
-PolyFun's own `finemapper.py`.
+On a single window with `estimate_residual_variance` on, the command also
+gives the same PIPs and credible sets as PolyFun's own `finemapper.py`.
 
 Three things are untested. The command has not run on a cluster. It has not
 run on a GWAS that keeps variants rarer than 1%, which puts more variants in
