@@ -19,5 +19,8 @@ gwas2atlas = "gwas2atlas.run:main"
 [tool.setuptools]
 packages = ["gwas2atlas"]
 
+[tool.setuptools.package-data]
+gwas2atlas = ["susie_rss.R"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

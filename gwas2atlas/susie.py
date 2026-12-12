@@ -5,7 +5,32 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-R_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "susie_rss.R"
+R_SCRIPT = Path(__file__).with_name("susie_rss.R")
+
+
+class FitError(RuntimeError):
+    """SuSiE stopped on a locus."""
+
+
+def r_error(stderr):
+    """R's error message, which it may spread over several lines, as one line."""
+    lines = stderr.splitlines()
+    start = next((i for i, x in enumerate(lines) if x.startswith("Error")), len(lines))
+    body = []
+    for x in lines[start:]:
+        if x.startswith(("Execution halted", "In addition")):
+            break
+        body.append(x.strip())
+    return " ".join(x for x in body if x)
+
+
+def version(rscript="Rscript"):
+    """The susieR version the given Rscript loads."""
+    done = subprocess.run([rscript, "-e", 'cat(as.character(packageVersion("susieR")))'],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if done.returncode:
+        raise RuntimeError(f"{rscript} cannot load susieR: {r_error(done.stderr) or done.stderr.strip()}")
+    return done.stdout.strip()
 
 
 def susie_command(z_path, ld_path, n, out_prefix, max_causal=10, coverage=0.95, rscript="Rscript",
@@ -16,16 +41,30 @@ def susie_command(z_path, ld_path, n, out_prefix, max_causal=10, coverage=0.95, 
 
 
 def run_susie(z, ld, n, work_prefix, prior_weights=None, **kwargs):
+    """PIPs, credible-set numbers, the LD mismatch estimate (None if not checked) and whether the fit converged."""
     z_path, ld_path, prior_path = f"{work_prefix}.z.txt", f"{work_prefix}.ld.f32", None
+    for old in (f"{work_prefix}.susie.tsv", f"{work_prefix}.susie.lambda.txt"):
+        if os.path.exists(old):
+            os.remove(old)
     np.savetxt(z_path, z)
     np.asarray(ld, dtype=np.float32).tofile(ld_path)
     if prior_weights is not None:
         prior_path = f"{work_prefix}.prior.txt"
         np.savetxt(prior_path, np.asarray(prior_weights) / np.sum(prior_weights))
     try:
-        subprocess.run(susie_command(z_path, ld_path, n, work_prefix, prior_path=prior_path, **kwargs), check=True)
+        done = subprocess.run(susie_command(z_path, ld_path, n, work_prefix, prior_path=prior_path, **kwargs),
+                              stderr=subprocess.PIPE, text=True)
     finally:
         os.remove(ld_path)
+    message = r_error(done.stderr)
+    # status 1 with an R error is SuSiE giving up on this locus; anything else (a kill, no susieR, no memory) stops the run
+    if done.returncode == 1 and message and "cannot allocate" not in message:
+        raise FitError(message)
+    if done.returncode:
+        raise RuntimeError(f"Rscript exited with status {done.returncode} on {work_prefix}: "
+                           f"{message or done.stderr.strip()[-2000:]}")
+    if not os.path.exists(f"{work_prefix}.susie.tsv"):
+        raise FitError("Rscript finished without writing its results")
     return read_susie(work_prefix)
 
 
@@ -33,4 +72,4 @@ def read_susie(prefix):
     fit = pd.read_csv(f"{prefix}.susie.tsv", sep="\t")
     with open(f"{prefix}.susie.lambda.txt") as fh:
         text = fh.read().strip()
-    return fit.pip.to_numpy(), fit.cs.to_numpy(), None if text == "NA" else float(text)
+    return fit.pip.to_numpy(), fit.cs.to_numpy(), None if text == "NA" else float(text), bool(fit.converged.all())

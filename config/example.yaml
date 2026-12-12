@@ -20,7 +20,7 @@ sumstats:
     info: INFO
 
 genome_fasta: /path/to/hg38.fa.gz                 # bgzip + .fai + .gzi
-output_chain: /path/to/hg19ToHg38.over.chain.gz   # required whenever the LD build is not GRCh38
+output_chain: /path/to/hg19ToHg38.over.chain.gz   # lifts the fine-mapped positions unless finemap.ld_build is hg38
 
 loci:
   p_threshold: 5.0e-8    # a window or locus is fine-mapped if it holds a variant below this
@@ -45,10 +45,12 @@ after: []                # shell commands run once the tables exist, e.g. the jo
 #   - sbatch --export=ALL,VARIANTS={variants},ASSIGN={assignments} /path/to/next_step.sbatch
 # placeholders: {study_id} {out_dir} {variants} {assignments} {unscored}
 
-# To convert results PolyFun has already produced (sumstats and loci are then not read):
+# To convert results PolyFun has already produced (sumstats and loci are then not read), list its per-window files,
+# not the aggregated one, so that overlapping windows are merged as the README's Output section describes:
 # finemap:
 #   method: polyfun
-#   results: ["/path/to/polyfun_output/mytrait.*.txt.gz"]
+#   results: ["/path/to/polyfun_output/mytrait.chr*.gz"]
+#   ld_build: hg38       # only if PolyFun ran on GRCh38 positions; leave out output_chain then
 
 # To use a plink reference panel on GRCh38 instead (no output_chain; loci also takes gap and pad, 250000 each):
 # finemap:

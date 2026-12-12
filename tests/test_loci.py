@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from gwas2atlas import loci
 
@@ -56,3 +57,24 @@ def test_listed_loci_are_read_with_or_without_names(tmp_path):
         "locus_id": "21", "chrom": "4", "start": 25342606, "end": 25408838}
     path.write_text("chrom\tstart\tend\n4\t25342606\t25408838\n")
     assert list(loci.read_loci(path).locus_id) == ["chr4_25342606_25408838"]
+
+
+def test_clusters_whose_padded_regions_would_overlap_become_one_locus():
+    df = pd.DataFrame({"chrom": "1", "pos": [1_000_000, 1_300_000, 2_000_000], "z": 10.0})
+    table = loci.define_loci(df, gap=250_000, pad=250_000)
+    assert list(zip(table.start, table.end)) == [(750_000, 1_550_000), (1_750_000, 2_250_000)]
+
+
+def test_a_loci_file_with_a_repeated_id_is_refused(tmp_path):
+    path = tmp_path / "loci.tsv"
+    path.write_text("locus_id\tchrom\tstart\tend\nA\tchr01\t1\t100\nA\t2\t1\t100\n")
+    with pytest.raises(ValueError, match="A"):
+        loci.read_loci(path)
+    path.write_text("locus_id\tchrom\tstart\tend\nA\tchr01\t1\t100\n")
+    assert list(loci.read_loci(path).chrom) == ["1"]
+
+
+def test_blank_locus_ids_are_named_after_their_region(tmp_path):
+    path = tmp_path / "loci.tsv"
+    path.write_text("locus_id\tchrom\tstart\tend\n\t1\t100\t200000\n\t1\t300000\t500000\nB\t2\t100\t9000\n")
+    assert list(loci.read_loci(path).locus_id) == ["chr1_100_200000", "chr1_300000_500000", "B"]

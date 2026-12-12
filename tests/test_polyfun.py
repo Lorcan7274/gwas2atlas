@@ -22,6 +22,7 @@ def write_results(tmp_path):
 
 def test_results_keep_credible_set_members_with_a1_as_the_effect_allele(tmp_path):
     out = polyfun.read_results([write_results(tmp_path)])
+    out = out[out.cs.notna()].reset_index(drop=True)
     assert list(out.pos) == [100, 200, 400, 500]
     assert (out.alt[0], out.ref[0], out.z[0]) == ("C", "A", 6.0)
     assert list(out.locus_id) == ["chr22_1_3000001"] * 2 + ["chr22_1000001_4000001"] * 2
@@ -65,3 +66,65 @@ def test_precomputed_priors_are_raised_to_a_hundredth_of_the_largest_in_any_file
     pd.DataFrame({"CHR": 8, "BP": [10], "SNP": "rs", "A1": "A", "A2": "G", "snpvar_bin": [1e-5]}).to_parquet(paths[1])
     out = polyfun.read_priors(paths, "1")
     assert list(out.pos) == [10, 20, 30] and list(out.prior) == pytest.approx([2e-6, 1e-7, 1e-7])
+
+
+def test_an_indel_the_prior_files_list_in_both_allele_orders_gets_no_prior():
+    g = pd.DataFrame({"chrom": "1", "pos": [10, 20], "ref": ["T", "A"], "alt": ["TAGA", "G"]})
+    priors = pd.DataFrame({"chrom": "1", "pos": [10, 10, 20, 20], "p1": ["T", "TAGA", "G", "G"],
+                           "p2": ["TAGA", "T", "A", "A"], "prior": [1e-6, 2e-6, 3e-6, 3e-6]})
+    out = polyfun.attach_priors(g, priors)
+    assert list(out.pos) == [20] and list(out.prior) == [3e-6]
+
+
+def window_file(tmp_path, name, rows):
+    path = tmp_path / name
+    head = "CHR\tSNP\tBP\tA1\tA2\tSNPVAR\tZ\tPIP\tDISTANCE_FROM_CENTER\tCREDIBLE_SET\n"
+    path.write_text(head + "".join("\t".join(map(str, r)) + "\n" for r in rows))
+    return str(path)
+
+
+def polyfun_config(tmp_path, paths):
+    cfg = {"study_id": "PF", "trait": "Trait", "out_dir": str(tmp_path / "out"), "allow_unverified_alleles": True,
+           "finemap": {"method": "polyfun", "results": paths, "ld_build": "hg38"}}
+    (tmp_path / "cfg.yaml").write_text(yaml.safe_dump(cfg))
+    run.main([str(tmp_path / "cfg.yaml")])
+    return pd.read_parquet(tmp_path / "out" / "PF_assignments.parquet")
+
+
+def test_overlapping_window_files_give_each_credible_set_once(tmp_path):
+    left = window_file(tmp_path, "w.chr22.1_3000001.txt",
+                       [(22, "rs1", 1_400_000, "C", "A", "", 6.0, 0.6, 100_000, 1),
+                        (22, "rs2", 1_410_000, "C", "A", "", 5.5, 0.38, 90_000, 1)])
+    right = window_file(tmp_path, "w.chr22.1000001_4000001.txt",
+                        [(22, "rs1", 1_400_000, "C", "A", "", 6.0, 0.55, 1_100_000, 1),
+                         (22, "rs2", 1_410_000, "C", "A", "", 5.5, 0.43, 1_090_000, 1)])
+    a = polyfun_config(tmp_path, [left, right, left])
+    assert len(a) == 2 and a.studyLocusId.nunique() == 1 and list(a.pip) == [0.6, 0.38]
+
+
+def test_overlapping_files_without_window_distances_are_refused(tmp_path):
+    rows = [(22, "rs1", 100, "C", "A", "", 6.0, 0.9, "", 1)]
+    paths = [window_file(tmp_path, f"locus{i}.txt", rows) for i in (1, 2)]
+    with pytest.raises(SystemExit, match="DISTANCE_FROM_CENTER"):
+        polyfun_config(tmp_path, paths)
+
+
+def test_finemap_results_without_z_are_refused(tmp_path):
+    path = tmp_path / "finemap.txt"
+    path.write_text("CHR\tSNP\tBP\tA1\tA2\tPIP\tBETA_MEAN\tBETA_SD\tCREDIBLE_SET\n22\trs1\t100\tC\tA\t0.9\t0.1\t0.01\t1\n")
+    with pytest.raises(ValueError, match="no Z column"):
+        polyfun.read_results([str(path)])
+
+
+def test_files_with_one_name_in_two_folders_stay_apart(tmp_path):
+    paths = []
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        paths.append(window_file(tmp_path / folder, "locus.txt", [(22, "rs1", 100, "C", "A", "", 6.0, 0.9, "", 1)]))
+    assert polyfun.read_results(paths).locus_id.nunique() == 2
+
+
+def test_results_separated_by_spaces_are_read(tmp_path):
+    path = tmp_path / "spaces.txt"
+    path.write_text((HEADER + ROWS[0]).replace("\t", " "))
+    assert list(polyfun.read_results([str(path)]).pip) == [0.9]

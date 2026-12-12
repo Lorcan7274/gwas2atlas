@@ -1,4 +1,7 @@
+import contextlib
+import os
 import shutil
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -43,25 +46,48 @@ def ukb_window(start, end, size=3_000_000, stride=1_000_000):
     return (low, low + size) if low <= start and end <= low + size else None
 
 
-def fetch_ukb_window(ld_dir, locus, url=UKB_LD_URL):
-    """Path prefix of the UK Biobank LD window for a region, downloading its two files if absent; None if there is none."""
-    span = ukb_window(locus.start, locus.end)
-    if span is None:
-        return None
-    prefix = Path(ld_dir) / f"chr{locus.chrom}_{span[0]}_{span[1]}"
-    for ext in (".gz", ".npz"):
-        target = Path(f"{prefix}{ext}")
-        if target.exists():
-            continue
-        part = Path(f"{target}.part")
-        try:
-            urllib.request.urlretrieve(f"{url}/{target.name}", part)
-        except urllib.error.HTTPError as e:
-            if e.code in (403, 404):
-                return None
+def ukb_windows(start, end, size=3_000_000, stride=1_000_000):
+    """Every tiled window that holds a region, the one it sits nearest the middle of first."""
+    start = max(start, 1)
+    first = ukb_window(start, end, size, stride)
+    if first is None:
+        return []
+    middle = (start + end) / 2
+    ks = range(max(0, -(-(end - 1 - size) // stride)), (start - 1) // stride + 1)
+    others = sorted(((1 + k * stride, 1 + k * stride + size) for k in ks), key=lambda w: abs((w[0] + w[1]) / 2 - middle))
+    return [first] + [w for w in others if w != first]
+
+
+def download(url, target):
+    """Fetch url to target unless it is there already; False if the server has no such file."""
+    if target.exists():
+        return True
+    for old in target.parent.glob(target.name + ".*.part"):
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > 86_400:
+                old.unlink()
+    part = target.with_name(f"{target.name}.{os.getpid()}.part")
+    try:
+        urllib.request.urlretrieve(url, part)
+        os.replace(part, target)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
             raise
-        part.rename(target)
-    return str(prefix)
+        return False
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return True
+
+
+def fetch_ukb_window(ld_dir, locus, url=UKB_LD_URL):
+    """Path prefix of the most central UK Biobank LD window that holds the region, downloading it if absent; None if the server has none."""
+    Path(ld_dir).mkdir(parents=True, exist_ok=True)
+    for low, high in ukb_windows(locus.start, locus.end):
+        prefix = Path(ld_dir) / f"chr{locus.chrom}_{low}_{high}"
+        if all(download(f"{url}/{prefix.name}{ext}", Path(f"{prefix}{ext}")) for ext in (".npz", ".gz")):
+            return str(prefix)
+    return None
 
 
 def read_ukb_window(prefix):
@@ -79,8 +105,10 @@ def match_panel(locus_df, panel):
     m = panel.merge(locus_df, on=["chrom", "pos"], how="inner")
     same = (m.a1 == m.alt) & (m.a2 == m.ref)
     flipped = (m.a1 == m.ref) & (m.a2 == m.alt)
-    # the UK Biobank files list a few indels twice, once per allele order
-    m = m[same | flipped].sort_values("panel_index").drop_duplicates(["chrom", "pos", "ref", "alt"])
+    m = m[same | flipped]
+    # at a position the panel lists in both allele orders, two different indels, the match is ambiguous
+    ambiguous = m.duplicated(["chrom", "pos", "ref", "alt"], keep=False) | m.duplicated("panel_index", keep=False)
+    m = m[~ambiguous].sort_values("panel_index")
     out = m[list(locus_df.columns)].reset_index(drop=True)
     out["z_panel"] = out.z.to_numpy() * np.where(m.a1 == m.alt, 1.0, -1.0)
     return out, m.panel_index.to_numpy()
@@ -89,9 +117,9 @@ def match_panel(locus_df, panel):
 def align_to_panel(locus_df, bim, ld):
     out, idx = match_panel(locus_df, bim)
     r = ld[np.ix_(idx, idx)]
-    # plink writes nan for a variant with no variation among the panel samples
+    # plink writes nan for a variant with no variation among the panel samples, and for a pair no sample has both of
     ok = ~np.isnan(np.diag(r))
-    return out[ok].reset_index(drop=True), r[np.ix_(ok, ok)]
+    return out[ok].reset_index(drop=True), np.nan_to_num(r[np.ix_(ok, ok)], nan=0.0)
 
 
 def align_to_ukb(locus_df, panel, npz_path):

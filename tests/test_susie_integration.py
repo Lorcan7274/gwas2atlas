@@ -172,14 +172,15 @@ def test_the_r_script_gives_what_susie_rss_gives(tmp_path, estimate):
     _, r, z = simulate(rng)
     r = r.astype(np.float32)
     weights = np.linspace(1, 3, N_SNPS)
-    pip, cs, s = susie.run_susie(z, r, N_GWAS, str(tmp_path / "x"), prior_weights=weights,
-                                 estimate_residual_variance=estimate)
+    pip, cs, s, converged = susie.run_susie(z, r, N_GWAS, str(tmp_path / "x"), prior_weights=weights,
+                                            estimate_residual_variance=estimate)
     np.savetxt(tmp_path / "r.txt", r, fmt="%.9g")
     np.savetxt(tmp_path / "w.txt", weights / weights.sum())
     code = f"""
         library(susieR); z <- scan("{tmp_path}/x.z.txt", quiet = TRUE)
         R <- as.matrix(read.table("{tmp_path}/r.txt")); dimnames(R) <- NULL
         f <- susie_rss(z, R, n = {N_GWAS}, L = 10, prior_weights = scan("{tmp_path}/w.txt", quiet = TRUE),
+                       scaled_prior_variance = 1e-4, n_purity = length(z),
                        estimate_residual_variance = {str(estimate).upper()})
         cs <- rep(NA, length(z)); for (i in seq_along(f$sets$cs)) cs[f$sets$cs[[i]]] <- i
         write.table(data.frame(pip = f$pip, cs = cs), "{tmp_path}/ref.tsv", sep = "\\t", row.names = FALSE)
@@ -187,7 +188,7 @@ def test_the_r_script_gives_what_susie_rss_gives(tmp_path, estimate):
     """
     subprocess.run(["Rscript", "-e", code], check=True, capture_output=True)
     ref = pd.read_csv(tmp_path / "ref.tsv", sep="\t")
-    assert np.allclose(pip, ref.pip, atol=1e-10)
+    assert converged and np.allclose(pip, ref.pip, atol=1e-10)
     assert np.array_equal(pd.Series(cs).fillna(0), ref.cs.fillna(0))
     assert np.isclose(s, float((tmp_path / "ref_s.txt").read_text()), atol=1e-6)
 
@@ -198,12 +199,12 @@ def test_a_variant_in_two_sets_keeps_the_first(tmp_path):
     r = np.outer(load, load)
     np.fill_diagonal(r, 1)
     z = np.sqrt(N_GWAS) * r @ np.array([0.03, 0.03, 0, 0, 0, 0])
-    _, cs, _ = susie.run_susie(z, r, N_GWAS, str(tmp_path / "x"), max_causal=2, coverage=0.9993)
+    _, cs, _, _ = susie.run_susie(z, r, N_GWAS, str(tmp_path / "x"), max_causal=2, coverage=0.9993)
     np.savetxt(tmp_path / "r.txt", r.astype(np.float32), fmt="%.9g")
     code = f"""
         library(susieR); z <- scan("{tmp_path}/x.z.txt", quiet = TRUE)
         R <- as.matrix(read.table("{tmp_path}/r.txt")); dimnames(R) <- NULL
-        sets <- susie_rss(z, R, n = {N_GWAS}, L = 2, coverage = 0.9993)$sets$cs
+        sets <- susie_rss(z, R, n = {N_GWAS}, L = 2, coverage = 0.9993, scaled_prior_variance = 1e-4)$sets$cs
         write.table(sapply(sets, function(s) seq_along(z) %in% s) + 0, "{tmp_path}/sets.txt",
                     row.names = FALSE, col.names = FALSE)
     """
@@ -212,3 +213,57 @@ def test_a_variant_in_two_sets_keeps_the_first(tmp_path):
     assert (member.sum(axis=1) > 1).any()
     first = np.where(member.any(axis=1), member.argmax(axis=1) + 1.0, np.nan)
     assert np.array_equal(cs, first, equal_nan=True)
+
+
+@needs_susie
+def test_a_large_set_with_one_weakly_correlated_member_is_never_a_credible_set(tmp_path):
+    rng = np.random.default_rng(11)
+    m = 600
+    load = np.full(m, np.sqrt(0.98))
+    r = np.outer(load, load)
+    np.fill_diagonal(r, 1)
+    z = rng.multivariate_normal(np.sqrt(0.98) * 6 * load, r + 1e-9 * np.eye(m))
+    weak = int(np.argsort(-z)[19])
+    load[weak] = 0.45 / np.sqrt(0.98)
+    r = np.outer(load, load)
+    np.fill_diagonal(r, 1)
+    for i in range(3):
+        _, cs, _, _ = susie.run_susie(z, r, 100_000, str(tmp_path / f"x{i}"))
+        assert np.isnan(cs).all()
+
+
+@needs_susie
+def test_a_fit_that_did_not_converge_says_so(tmp_path, monkeypatch):
+    script = tmp_path / "fake.R"
+    script.write_text('a <- commandArgs(trailingOnly = TRUE); writeLines("NA", paste0(a[6], ".susie.lambda.txt"))\n'
+                      'write.table(data.frame(pip = c(0.5, 0.5), cs = NA, converged = FALSE), paste0(a[6], ".susie.tsv"), '
+                      'sep = "\\t", quote = FALSE, row.names = FALSE)\n')
+    monkeypatch.setattr(susie, "R_SCRIPT", script)
+    *_, converged = susie.run_susie(np.ones(2), np.eye(2), 1000, str(tmp_path / "x"))
+    assert converged is False
+    script.write_text('stop("the estimated residual variance is negative")\n')
+    with pytest.raises(susie.FitError, match="residual variance is negative"):
+        susie.run_susie(np.ones(2), np.eye(2), 1000, str(tmp_path / "x"))
+
+
+@needs_susie
+def test_susie_errors_keep_their_reason_and_other_r_failures_stop_the_run(tmp_path, monkeypatch):
+    with pytest.raises(susie.FitError, match="n must be greater than 1"):
+        susie.run_susie(np.array([1.0, 2.0]), np.eye(2), 1, str(tmp_path / "real"))
+    script = tmp_path / "fake.R"
+    monkeypatch.setattr(susie, "R_SCRIPT", script)
+    for body in ("quit(status = 3)", "tools::pskill(Sys.getpid(), 9)"):
+        script.write_text(body + "\n")
+        with pytest.raises(RuntimeError) as e:
+            susie.run_susie(np.ones(2), np.eye(2), 1000, str(tmp_path / "x"))
+        assert not isinstance(e.value, susie.FitError)
+    script.write_text("invisible(0)\n")
+    with pytest.raises(susie.FitError, match="without writing"):
+        susie.run_susie(np.ones(2), np.eye(2), 1000, str(tmp_path / "x"))
+
+
+@needs_susie
+def test_the_susier_version_is_read_and_a_missing_r_stops_the_run():
+    assert susie.version()[0].isdigit()
+    with pytest.raises((RuntimeError, OSError)):
+        susie.version("no-such-rscript")

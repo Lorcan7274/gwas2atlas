@@ -1,6 +1,8 @@
 import pandas as pd
 from scipy.stats import norm
 
+from .sumstats import chrom_label
+
 # GRCh37 regions the Sniff paper leaves out of every step: the MHC and two long-range LD regions
 LONG_RANGE_LD_HG19 = [("6", 25_500_000, 33_500_000), ("8", 8_000_000, 12_000_000), ("11", 46_000_000, 57_000_000)]
 
@@ -13,7 +15,8 @@ def define_loci(df, p_threshold=5e-8, gap=250_000, pad=250_000):
     rows = []
     for chrom, g in significant(df, p_threshold).groupby("chrom", sort=False):
         pos = g.pos.sort_values()
-        block = (pos.diff() > gap).cumsum()
+        # clusters whose padded regions would overlap become one locus
+        block = (pos.diff() > max(gap, 2 * pad)).cumsum()
         for _, p in pos.groupby(block):
             rows.append((chrom, max(1, p.min() - pad), p.max() + pad, len(p)))
     loci = pd.DataFrame(rows, columns=["chrom", "start", "end", "n_significant"])
@@ -38,9 +41,12 @@ def define_windows(df, p_threshold=5e-8, size=3_000_000, stride=1_000_000):
 def read_loci(path):
     """Regions to fine-map from a tab-separated table: chrom, start, end, and locus_id if they have names."""
     t = pd.read_csv(path, sep="\t", dtype={"chrom": str, "locus_id": str})
-    t["chrom"] = t.chrom.str.replace("^chr", "", regex=True)
-    if "locus_id" not in t.columns:
-        t["locus_id"] = "chr" + t.chrom + "_" + t.start.astype(str) + "_" + t.end.astype(str)
+    t["chrom"] = chrom_label(t.chrom)
+    named = "chr" + t.chrom + "_" + t.start.astype(str) + "_" + t.end.astype(str)
+    t["locus_id"] = t.locus_id.fillna(named) if "locus_id" in t.columns else named
+    repeated = t.locus_id[t.locus_id.duplicated()].unique()
+    if len(repeated):
+        raise ValueError(f"{path} gives these locus_id values to more than one region: {', '.join(repeated)}")
     return t[["locus_id", "chrom", "start", "end"]]
 
 

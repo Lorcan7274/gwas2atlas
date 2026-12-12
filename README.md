@@ -25,14 +25,20 @@ gwas2atlas config/example.yaml
 ```
 
 Copy `config/example.yaml` and edit it for your GWAS. Its comments explain
-each setting. A rerun continues where the last run stopped.
+each setting. A rerun in the same `out_dir` reuses each region already
+fine-mapped with the same settings, input, code and susieR version, and fits
+the rest again.
 
 The command works across two genome builds. UK Biobank LD is on GRCh37, so
 give the summary statistics in GRCh37 or set `sumstats.chain` to convert
 them. The tables are on GRCh38, so set `output_chain` to a chain file from
-GRCh37 to GRCh38 and `genome_fasta` to a GRCh38 FASTA. The command uses the
-FASTA to find which allele is the reference base, so that every effect has
-the right sign.
+GRCh37 to GRCh38 and `genome_fasta` to a GRCh38 FASTA. When `output_chain`
+is set, the command lifts the fine-mapped variants unless `finemap.ld_build`
+is `hg38`. That setting is `hg19` by default for UK Biobank LD and PolyFun
+results. With a plink panel or `method: abf` the command cannot tell the
+build, so it asks for `finemap.ld_build` whenever `output_chain` is set. The
+command uses the FASTA to find which allele is the reference base, so that
+every effect has the right sign.
 
 On Slurm, run `sbatch scripts/gwas2atlas.sbatch config/my_gwas.yaml` and set
 `SETUP` to the command that loads your environment.
@@ -72,7 +78,7 @@ annotation. They report a credible set at 67 loci. The defaults fine-map
 |---|---|---|
 | The authors' settings | 67 of 67 | 65 of 66 |
 | Defaults with `priors` | 49 of 67 | 44 of 48 |
-| Defaults | 54 of 67 | 17 of 53 |
+| Defaults | 53 of 67 | 17 of 52 |
 
 At each locus, the last column compares the highest-PIP variant in the
 command's credible sets with the highest-PIP variant in Supplementary
@@ -83,7 +89,11 @@ variants for 66 of the 67 loci.
 With the authors' settings, the credible sets at each of the 67 loci hold
 as many variants as Supplementary Table 11 gives for that locus, 2,152 in
 all. Table 12 lists 2,069 of them, and the command's PIP for each is
-within 0.00001 of the published value.
+within 0.00001 of the published value. This needs locus 24 fitted on
+chr5:92,362,700-92,538,853, the region Supplementary Table 6 gives. That
+region holds the 332 variants Table 11 counts for the locus. The narrower
+start and stop Table 11 prints hold 307, which give 41 credible-set
+variants and move eight PIPs by up to 0.0013.
 
 The other 83 variants have no published PIP. Table 12 lists only variants
 that also appear in Supplementary Table 10. That table holds the variants
@@ -98,10 +108,22 @@ used them too, so this agreement cannot show which ranking is right.
 
 The window width decides whether a weak signal gets a credible set at all.
 All 18 loci that have no set in the second row get one when the window is
-narrowed to the published locus and nothing else changes.
+narrowed to the published locus and nothing else changes. At two of them,
+loci 38 and 75, a neighbouring 3 Mb window does find a set, but the merge
+leaves it out, as Output explains.
+
+A credible set must also be pure: every pair of its variants must have a
+correlation of at least 0.5 in absolute value. susieR, and so PolyFun, checks
+only a random 100 variants of a larger set. Under the defaults, two sets on
+chromosome 17, of 1,305 and 1,375 variants in neighbouring windows, fail when
+every pair is checked. The first passed the random check in about five runs
+of six. The command checks every pair, so neither set counts and the same
+command always gives the same tables.
 
 On a single window with `estimate_residual_variance` on, the command also
-gives the same PIPs and credible sets as PolyFun's own `finemapper.py`.
+gives the same PIPs and credible sets as PolyFun's own `finemapper.py`. The
+one difference is an indel that the command leaves out because the LD panel
+lists its position in both allele orders.
 
 Three things are untested. The command has not run on a cluster. It has not
 run on a GWAS that keeps variants rarer than 1%, which puts more variants in
@@ -140,7 +162,17 @@ Two more settings change the result, as Validation shows:
 
 The columns match the tables the atlas pipeline builds from Open Targets.
 Where two overlapping windows find the same credible set, the tables report
-it once.
+it once. As in PolyFun, a set counts first in the window its top variant
+sits nearest the middle of. A set from any other window counts after those,
+and only if the top variant's own window also puts it in a set. A set that shares a
+variant with one already counted is dropped. When a dropped set's top
+variant ends up in no set, the log names the set. Under the defaults, this
+left 5 of the 67 published loci without a set.
+
+With `method: polyfun`, give PolyFun's per-window result files. They carry
+the distance of each variant from the window's middle, so the command can
+merge them the same way. PolyFun's aggregated file splits a credible set
+that crosses a 1 Mb boundary into two.
 
 ## What the tables leave out
 
@@ -152,9 +184,16 @@ it once.
   single-base changes.
 - Only chromosomes 1 to 22 are fine-mapped.
 - With `ld: ukb`, three regions of long-range LD are skipped, on chromosomes
-  6, 8 and 11.
+  6, 8 and 11. A window that overlaps one is fine-mapped on its variants
+  outside the region. Srivastava's PolyFun fork leaves such windows out by
+  default, and upstream PolyFun keeps them.
 - A region is dropped, and named in the log, when its Z-scores disagree with
-  the LD reference by more than `max_ld_mismatch`.
+  the LD reference by more than `max_ld_mismatch`, or when SuSiE stops with
+  an error on it. A region where SuSiE does not converge is kept and named in
+  the log.
+- A variant listed twice with different statistics is left out. So is an
+  indel at a position that the LD panel or the prior files list in both
+  allele orders, because it cannot be told which of the two it is.
 
 ## Time and memory
 

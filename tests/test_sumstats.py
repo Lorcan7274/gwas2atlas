@@ -27,7 +27,7 @@ def test_orient_swaps_and_resigns_when_effect_allele_is_reference():
     out = sumstats.orient(df, np.array(["G", "T"]))
     first = out[out.pos == 10].iloc[0]
     assert (first.ref, first.alt, first.z) == ("G", "A", -2.0)
-    assert out.attrs == {"n_swapped": 1, "n_dropped": 0}
+    assert (out.attrs["n_swapped"], out.attrs["n_dropped"]) == (1, 0)
 
 
 def test_orient_drops_variants_matching_neither_allele():
@@ -83,3 +83,39 @@ def test_load_asks_for_an_effect_when_none_is_mapped(tmp_path):
     cols = dict(chrom="chrom", pos="pos", ref="ref", alt="alt", beta="beta")
     with pytest.raises(ValueError, match="beta and se, or z"):
         sumstats.load_sumstats(tmp_path / "s.tsv", cols, n=1000)
+
+
+def test_chromosome_labels_are_read_whatever_their_form():
+    labels = pd.Series(["01", "Chr1", "CHR2", "chr22", "1.0", "X", "10"])
+    assert list(sumstats.chrom_label(labels)) == ["1", "1", "2", "22", "1", "X", "10"]
+
+
+def test_a_row_written_twice_is_kept_once_and_a_variant_written_both_ways_is_dropped():
+    df = pd.DataFrame({"chrom": "1", "pos": [10, 10, 20, 20, 30, 40], "ref": ["A", "A", "C", "G", "T", "T"],
+                       "alt": ["G", "G", "G", "C", "C", "C"], "z": [2.0, 2.0, 3.0, -3.0, float("inf"), 1.0]})
+    out = sumstats.clean(df)
+    assert list(out.pos) == [10, 40]
+    assert (out.attrs["n_repeated"], out.attrs["n_invalid"]) == (2, 1)
+
+
+def test_a_missing_standard_error_drops_the_row_even_when_z_is_given():
+    out = sumstats.clean(frame(se=[0.05, None, 0.1, 0.1, 0.25]).assign(z=1.0))
+    assert list(out.pos) == [10, 50]
+
+
+def test_liftover_keeps_a_variant_listed_twice_and_drops_two_positions_that_land_on_one(tmp_path):
+    pytest.importorskip("pyliftover")
+    chain = tmp_path / "toy.chain"
+    chain.write_text("chain 1000 1 1000 + 0 500 1 1100 + 100 600 1\n500\n\n"
+                     "chain 1000 1 1000 + 600 700 1 1100 + 100 200 2\n100\n\n")
+    df = pd.DataFrame({"chrom": "1", "pos": [10, 10, 20, 610], "ref": "A", "alt": "G", "z": 1.0})
+    assert list(sumstats.liftover(df[:3], str(chain)).pos) == [110, 110, 120]
+    out = sumstats.liftover(df, str(chain))
+    assert list(out.pos) == [120] and out.attrs == {"n_unlifted": 0, "n_clashing": 3}
+
+
+def test_a_raw_column_named_like_one_of_ours_does_not_get_in_the_way(tmp_path):
+    path = tmp_path / "s.tsv"
+    frame().assign(hm_beta=lambda d: d.beta, beta=99.0).to_csv(path, sep="\t", index=False)
+    cols = dict(chrom="chrom", pos="pos", ref="ref", alt="alt", beta="hm_beta", se="se")
+    assert list(sumstats.load_sumstats(path, cols, n=1000).z) == [2.0, 2.0, -2.0]

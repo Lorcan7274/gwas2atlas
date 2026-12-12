@@ -7,40 +7,51 @@ import pandas as pd
 RESULT_COLUMNS = ["CHR", "BP", "A1", "A2", "Z", "PIP", "CREDIBLE_SET"]
 
 
-def read_table(path, columns=None, chrom=None):
+def read_table(path, columns=None, chrom=None, sep=r"\s+"):
     if str(path).endswith(".parquet"):
         filters = [("CHR", "==", int(chrom))] if chrom is not None else None
         return pd.read_parquet(path, columns=columns, filters=filters)
-    df = pd.read_csv(path, sep=r"\s+", usecols=columns)
+    df = pd.read_csv(path, sep=sep, usecols=columns)
     return df if chrom is None else df[df.CHR.astype(str) == str(chrom)]
 
 
-def read_results(paths, pip_min=0.0):
-    """PolyFun fine-mapping output (one window or aggregated), as the frame the table stage takes. A1 is the effect allele."""
+def column_names(path, sep=r"\s+"):
+    if str(path).endswith(".parquet"):
+        import pyarrow.parquet as pq
+
+        return pq.read_schema(path).names
+    return list(pd.read_csv(path, sep=sep, nrows=0).columns)
+
+
+def read_results(paths):
+    """PolyFun fine-mapping output (per-window files or aggregated), every row, as the frame merge_windows takes. A1 is the effect allele."""
+    stems = [re.sub(r"(\.txt|\.tsv|\.parquet)?(\.gz)?$", "", Path(p).name) for p in paths]
     parts = []
-    for path in paths:
-        d = read_table(path, RESULT_COLUMNS)
+    for path, stem in zip(paths, stems):
+        sep = "\t"
+        names = column_names(path, sep)
+        if len(names) == 1 and len(names[0].split()) > 1:
+            sep = r"\s+"
+            names = column_names(path, sep)
+        if "Z" not in names:
+            raise ValueError(f"{path} has no Z column; FINEMAP results from PolyFun lack it, so rerun PolyFun with --method susie")
+        extra = ["DISTANCE_FROM_CENTER"] if "DISTANCE_FROM_CENTER" in names else []
+        d = read_table(path, RESULT_COLUMNS + extra, sep=sep)
         label = d.CREDIBLE_SET.astype(str)
-        cs = label.str.rsplit(":", n=1).str[-1].astype(int)
-        # a file for one locus has bare set numbers, so the file name stands in for the window
-        own = re.sub(r"(\.txt|\.tsv|\.parquet)?(\.gz)?$", "", Path(path).name)
+        cs = pd.to_numeric(label.str.rsplit(":", n=1).str[-1], errors="coerce").fillna(0).astype(int)
+        # a file for one locus has bare set numbers, so its name, or its path when two files share a name, stands in for the window
+        own = stem if stems.count(stem) == 1 else str(Path(path).with_name(stem))
         window = label.str.rsplit(":", n=1).str[0].where(label.str.contains(":"), own)
-        d = pd.DataFrame({
-            "chrom": d.CHR.astype(str), "pos": d.BP, "ref": d.A2, "alt": d.A1,
-            "z": d.Z, "pip": d.PIP, "cs": cs, "locus_id": window.str.replace(r"\W", "_", regex=True),
-        })
-        parts.append(d[(d.cs > 0) & (d.pip >= pip_min)])
+        parts.append(pd.DataFrame({
+            "chrom": d.CHR.astype(str), "pos": d.BP, "ref": d.A2, "alt": d.A1, "z": d.Z, "pip": d.PIP,
+            "cs": cs.where(cs > 0).astype(float), "locus_id": window.str.replace(r"\W", "_", regex=True).str.strip("_"),
+            "from_centre": d.DISTANCE_FROM_CENTER if extra else float("nan"),
+        }))
     return pd.concat(parts, ignore_index=True)
 
 
 def prior_column(path):
-    if str(path).endswith(".parquet"):
-        import pyarrow.parquet as pq
-
-        names = pq.read_schema(path).names
-    else:
-        names = pd.read_csv(path, sep=r"\s+", nrows=0).columns
-    return "SNPVAR" if "SNPVAR" in names else "snpvar_bin"
+    return "SNPVAR" if "SNPVAR" in column_names(path) else "snpvar_bin"
 
 
 @lru_cache(maxsize=2)
@@ -61,4 +72,7 @@ def read_priors(paths, chrom):
 def attach_priors(g, priors):
     m = g.merge(priors, on=["chrom", "pos"], how="inner")
     same = ((m.p1 == m.alt) & (m.p2 == m.ref)) | ((m.p1 == m.ref) & (m.p2 == m.alt))
-    return m[same & (m.prior > 0)].drop(columns=["p1", "p2"]).reset_index(drop=True)
+    m = m[same & (m.prior > 0)].drop_duplicates()
+    # an indel the prior files list in both allele orders is two variants, and which one is meant is unclear
+    m = m[~m.duplicated(["chrom", "pos", "ref", "alt"], keep=False)]
+    return m.drop(columns=["p1", "p2"]).reset_index(drop=True)
