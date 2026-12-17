@@ -30,7 +30,9 @@ The summary statistics need columns for chromosome, position, `ref`, `alt`
 as a column or as `sumstats.n`.
 
 On Slurm, run `sbatch scripts/gwas2atlas.sbatch config/my_gwas.yaml` with
-`SETUP` set to the command that loads your environment. A rerun in the same
+`SETUP` set to the command that loads your environment. During fine-mapping
+the log names the region it is on, as region 37 of 215, with the time spent
+and an estimate of the time left. A rerun in the same
 `out_dir` reuses each region already fine-mapped with the same settings,
 input, code and susieR version, and fits the rest again.
 

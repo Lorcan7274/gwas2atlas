@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -22,7 +23,12 @@ LISTS = {"finemap": ["priors", "results"], None: ["after"]}
 
 
 def say(msg):
-    print(msg, flush=True)
+    print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+def duration(seconds):
+    m = round(seconds / 60)
+    return f"{int(seconds)} s" if seconds < 60 else f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
 
 
 def settle(cfg):
@@ -229,18 +235,25 @@ def stage_finemap(cfg, out, table, df, data_key, tool=None):
     work.mkdir(exist_ok=True)
     limit = cfg.get("finemap", {}).get("max_ld_mismatch", 0.2)
     parts, left_out, reused = [], [], 0
-    for locus in table.itertuples():
+    start, fitting, fitted = time.monotonic(), 0.0, 0
+    for i, locus in enumerate(table.itertuples()):
+        left = f", about {duration(fitting / fitted * (len(table) - i))} left" if fitted else ""
+        say(f"[3 finemap] region {i + 1} of {len(table)} (locus {locus.locus_id}), "
+            f"{duration(time.monotonic() - start)} elapsed{left}")
         done, key_path = work / f"locus_{locus.locus_id}.parquet", work / f"locus_{locus.locus_id}.key"
         key = locus_key(cfg, data_key, locus, tool)
         again = done.exists() and key_path.exists() and key_path.read_text() == key
         if again:
             fm = pd.read_parquet(done)
         else:
+            began = time.monotonic()
             try:
                 fm = finemap_locus(cfg, work, locus, loci.in_locus(df, locus))
             except susie.FitError as e:
                 left_out.append((locus.locus_id, f"SuSiE stopped: {e}"))
                 continue
+            finally:
+                fitting, fitted = fitting + time.monotonic() - began, fitted + 1
             if fm is None:
                 continue
             if method(cfg) == "susie":

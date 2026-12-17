@@ -153,3 +153,10 @@ def test_a_fit_cut_off_before_its_key_is_written_is_never_reused(tmp_path, monke
     capsys.readouterr()
     run.stage_finemap({"finemap": {}}, tmp_path, table, df, "key")
     assert "1 of them reused" in capsys.readouterr().out
+
+
+def test_the_log_says_which_region_is_running_and_how_long_is_left(tmp_path, toy_sumstats, capsys):
+    run.main([write(tmp_path, toy_sumstats)])
+    out = capsys.readouterr().out
+    assert "region 1 of 2 (locus 1), 0 s elapsed" in out and "region 2 of 2 (locus 2)" in out and "left" in out
+    assert [run.duration(x) for x in (42, 754, 3900)] == ["42 s", "13 min", "1 h 05 min"]
