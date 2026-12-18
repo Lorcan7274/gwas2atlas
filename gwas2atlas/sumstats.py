@@ -26,13 +26,16 @@ def load_sumstats(path, columns, n=None, sep="\t", min_maf=None, min_info=None):
     if absent:
         raise ValueError(f"{path} has no column(s): {', '.join(absent)}")
     df = pd.DataFrame({k: raw[v] for k, v in columns.items()})
-    df["chrom"] = chrom_label(df.chrom)
-    df["ref"] = df.ref.str.upper()
-    df["alt"] = df.alt.str.upper()
     if "n" not in df.columns:
         if n is None:
             raise ValueError("give a sample size: a column mapped to n, or n in the config")
         df["n"] = n
+    return prepare(df, min_maf, min_info)
+
+
+def prepare(df, min_maf=None, min_info=None):
+    """Our columns, labels and filters applied to summary statistics already under our column names."""
+    df = df.assign(chrom=chrom_label(df.chrom), ref=df.ref.str.upper(), alt=df.alt.str.upper())
     passed = filter_quality(df, min_maf, min_info)
     out = clean(passed)
     out.attrs.update(n_read=len(df), n_quality=len(df) - len(passed))

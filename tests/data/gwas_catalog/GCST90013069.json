@@ -1,0 +1,26 @@
+{
+ "study": {
+  "accession_id": "GCST90013069",
+  "disease_trait": "Brain shape (segment 190)",
+  "initial_sample_size": "19,670 European ancestry individuals",
+  "discovery_ancestry": [
+   "19670 European (U.K.)"
+  ],
+  "full_summary_stats": "http://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90013001-GCST90014000/GCST90013069"
+ },
+ "ancestries": {
+  "_embedded": {
+   "ancestries": [
+    {
+     "type": "initial",
+     "number_of_individuals": 19670,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "European"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -93,6 +93,93 @@ otherwise. Set `ld_build: hg38` for PolyFun results on GRCh38. Without
 `ld: ukb`, a plink panel or `method: abf` cannot tell the build, so the
 command asks for `ld_build` whenever `output_chain` is set.
 
+## GWAS Catalog studies
+
+With `sumstats.source: gwas_catalog`, gwas2atlas reads the study's harmonised
+file (`*.h.tsv.gz` in the `harmonised/` folder of its FTP directory) and asks
+version 2 of the GWAS Catalog REST API for the study's sample size and
+ancestry. The first version of the API now answers 410 Gone. The answer is
+saved as `gwas_catalog_<accession>.json` in `out_dir`, so a rerun needs no
+network.
+
+**Two formats.** Harmonised files come in two layouts, told apart by the
+header. A file in neither, or with no effect column, or with neither a
+standard error nor a p-value, stops the run with a message naming what is
+missing.
+
+| What gwas2atlas needs | Before GWAS-SSF, as GCST90027158 | GWAS-SSF, as GCST90310295 and GCST90479138 |
+|---|---|---|
+| chromosome, position | `hm_chrom`, `hm_pos` | `chromosome`, `base_pair_location` |
+| `ref`, `alt` (the effect allele) | `hm_other_allele`, `hm_effect_allele` | `other_allele`, `effect_allele` |
+| effect | `hm_beta`, else log of `hm_odds_ratio` | `beta`, else log of `odds_ratio` |
+| standard error | `standard_error`, else from `p_value` | `standard_error`, else from `p_value` or `neg_log_10_p_value` |
+| allele frequency, for `min_maf` | `hm_effect_allele_frequency` | `effect_allele_frequency` |
+| INFO score, for `min_info` | none | `info` |
+| sample size | `n` | `n`, or `num_cases` and `num_controls` |
+
+**Variants left out.** gwas2atlas drops rows with no harmonised position or
+alleles, and rows with `hm_code` 9 or 14 to 18, which the Catalog could not
+check against its reference. It keeps codes 5 to 8, palindromic variants
+(A/T or C/G) whose strand the Catalog assumed: they were 14% of the
+GCST90027158 file. A wrong assumption there flips the sign of the effect, and
+neither the Catalog nor the FASTA check can catch it.
+
+**Effects and Z-scores.** Where a row has an odds ratio and no beta, the beta
+is the log of the odds ratio. Where it has no standard error, the Z-score
+comes from the p-value and the sign of the effect. The p-value is read as
+text, so one too small for a float, such as the 5.75e-659 at APOE in
+GCST90027158, still gives the right Z-score. The log counts the variants
+each rule touched.
+
+**Sample size.** gwas2atlas takes the first of these that applies, and the
+log says which:
+
+1. `num_cases` and `num_controls` in the file for every variant: each
+   variant's effective sample size, 4 / (1/cases + 1/controls).
+2. Cases and controls in the Catalog's `initial_sample_size`: the effective
+   sample size from their totals. A case-control file's `n` column holds the
+   total, so it is not used.
+3. `n` in the file for every variant: that `n`.
+4. Otherwise, the total in `initial_sample_size`.
+
+The run stops when `initial_sample_size` cannot be read, as with "NR", cases
+with no controls, or cases counted alongside trios. Such a study can still
+run as an ordinary file with `sumstats.columns` and `sumstats.n`. The
+Catalog counts proxy cases as cases: GCST90027158's 85,934 cases include
+46,828 people with a parent who had Alzheimer's disease, which gives an
+effective sample size of 283,145. To weight proxy cases down, run the study
+as an ordinary file and set `sumstats.n` yourself.
+
+**Ancestry.** With `ld: ukb`, gwas2atlas adds up the discovery samples the
+Catalog lists as European alone. Samples of mixed or unreported ancestry
+count as not European. Below 80%, or when the Catalog gives no counts and
+some group is not European, the run stops before reading the file.
+GCST000510, for example, lists 2,538 European samples and 3,477 of
+unreported ancestry, 42% European. `allow_ancestry_mismatch: true` runs with
+UK Biobank LD anyway and says so in the log. A run with `ld_bfile` is not
+checked.
+
+**Builds.** Harmonised files are on GRCh38 and UK Biobank LD is on GRCh37,
+so `ld: ukb` needs `sumstats.chain` from GRCh38 to GRCh37 and
+`output_chain` back. Preflight stops when `sumstats.chain` is missing or
+lifts from GRCh37, which it tells from the length the chain file gives
+chromosome 1.
+
+**Real files.** Two full harmonised files, read on 4 CPUs:
+
+| Study | Format | Rows | Left out unharmonised | Sample size | Kept | Time | Peak memory |
+|---|---|---|---|---|---|---|---|
+| GCST90027158, Alzheimer's disease | before GWAS-SSF | 21,101,022 | 105,041 | 283,145, effective | 16,341,606 | 90 s | 9.9 GB |
+| GCST90310295, diastolic blood pressure | GWAS-SSF | 7,563,961 | 0 | per variant from `n`, median 1,027,890 | 7,563,959 | 27 s | 2.9 GB |
+
+In GCST90027158, 27,435 rows had only an odds ratio, and 4,651,565 fell
+below `min_maf` of 0.001 or had no allele frequency. A full `method: abf`
+run on it took 3 minutes and gave credible sets at 55 of its 56 loci.
+
+GCST90479138 has 36.9 million rows. Its first 12 million loaded in 70 s with
+a peak of 6.3 GB, so the whole file needs about 19 GB, more than the 15 GB
+test machine had.
+
 ## Time per window
 
 | GWAS variants in the window | Windows timed | Median time | Peak memory |
@@ -108,3 +195,100 @@ command asks for `ld_build` whenever `output_chain` is set.
 Times leave out the LD download, and memory is the largest in each row. Time
 grows faster than the variant count: the two largest windows held about twice
 the variants of a typical one and took nearly seven times as long.
+
+## Sniff priors
+
+`priors: sniff` computes the priors of
+[Srivastava et al. (2025)](https://doi.org/10.1101/2025.07.09.663936) for the
+GWAS before fine-mapping it. PolyFun estimates each variant's prior from 187
+baseline-LF annotations and 102 annotations that summarise Borzoi's
+predictions of variant effects, with UK Biobank LD. gwas2atlas writes the
+summary statistics, after its own filters and liftover, in PolyFun's input
+format and runs four steps in PolyFun's own environment:
+
+1. `munge_polyfun_sumstats.py`, with `min_maf` and `min_info` from the config
+2. `polyfun.py --compute-h2-L2`, with both annotation sets
+3. `polyfun.py --compute-ldscores --ld-ukb`, one chromosome at a time, with
+   the UK Biobank LD in `finemap.ld_dir`
+4. `polyfun.py --compute-h2-bins`
+
+Fine-mapping then reads `out_dir/sniff/polyfun.{chrom}.snpvar_constrained.gz`
+as its priors. Each step logs to `out_dir/sniff`. A rerun starts at the first
+unfinished step; new summary statistics or settings start from step 1.
+
+**Setup.** PolyFun runs from the code the paper used, a fork pinned to its
+`sniff-paper-v1` tag, in an environment of its own:
+
+```bash
+git clone --branch sniff-paper-v1 https://github.com/DivyanshiSrivastava/polyfun_sniff
+micromamba create -n polyfun -c conda-forge python=3.11 "pandas<2" "numpy<2" "bitarray<3" "scikit-learn<1.2" "networkx<3" "pandera<0.24" "setuptools<81" scipy pyarrow tqdm pandas-plink rpy2 r-base r-susier=0.11.92 r-ckmeans.1d.dp "libblas=*=*openblas"
+```
+
+The fork needs scikit-learn below 1.2 and networkx below 3, pandas-plink needs
+pandera below 0.24, and PolyFun imports `pkg_resources`, which setuptools 81
+dropped. Installing a package later can lift a pin (it lifted pandas to 2.3 on
+the test machine), so give them all at once. That command gives Python
+3.11.17, pandas 1.5.3, numpy 1.26.4, bitarray 2.9.3, scikit-learn 1.1.3,
+networkx 2.8.8, scipy 1.17.1, pyarrow 21.0.0, rpy2 3.5.11, pandas-plink 2.3.2,
+pandera 0.22.1, R 4.1.3, susieR 0.11.92, Ckmeans.1d.dp 4.3.4 and OpenBLAS
+0.3.34. The fork's own tests pass in it, apart from the FINEMAP test, which
+needs the FINEMAP program.
+
+Then download the annotations, their LD scores and the regression weights
+once, into a directory every config can name as `sniff.annotations`:
+
+```bash
+gwas2atlas-sniff-annotations /path/to/sniff_annotations
+```
+
+That fetches 154 files, 65.0 GB, from the authors' public bucket
+`gs://seqnn-share/sniff/`, checks each against the bucket's MD5 and keeps
+files already there. On the test machine it took 39 s per GB, about 45
+minutes in all.
+
+**Published LD scores.** Computing the Borzoi LD scores with
+`compute_ldscores_from_ld.py` reads all 933 UK Biobank windows on a 3 Mb
+stride, 1.04 TB. Timed on chromosome 22 on 4 CPUs and scaled by each window's
+variant count, it would take about 11.4 hours, and the largest window
+(chr8:3-6 Mb, 51,229 variants) needs about 32 GB of memory. Recomputed from
+public inputs, chromosome 22 matched the published file for all 271,699
+variants to within 0.0003, so gwas2atlas uses the published files.
+
+**Cost per GWAS.** Step 3 reads the same 933 windows, reusing those in
+`ld_dir` and downloading the rest. Through PolyFun's code with 30 bins, one
+chromosome 22 window took 54 s, close to the 58 s the LD-score step took, so
+expect about 10.6 hours for the genome. Step 3's memory grows with the square
+of a window's variant count, from 5.7 GB at 24,329 variants to about 22 GB for
+the largest window. Step 2 reads the LD scores of all 289 annotations for 19.3
+million variants at once, which take 52 GB in memory (chromosome 22 measured,
+scaled by variant count) before PolyFun copies them to merge in the summary
+statistics. Run Sniff priors on a node with well over 64 GB. No step has run
+on a real GWAS yet; these numbers come from chromosome 22.
+
+**Validation.** It has not been run. Reproducing one of the paper's 15 UK
+Biobank traits needs that trait's BOLT-LMM summary statistics, which are in
+the requester-pays bucket `gs://broad-alkesgroup-public-requester-pays` and
+need a Google Cloud billing project to download, and a machine with the
+memory above. To match the paper's input, map `z` to the square root of
+`CHISQ_BOLT_LMM` with the sign of `BETA`, as PolyFun's munging does, and set
+`sumstats.n` to the `N` in the published results. Then compare each
+`polyfun.{chrom}.snpvar_constrained.gz` with the `SNPVAR` column of
+`gs://seqnn-share/sniff/sniff_results_ukb_15/sniff/<trait>.<chrom>.txt.gz`,
+matching on `CHR`, `BP`, `A1` and `A2`. Checked so far: the commands
+gwas2atlas runs, against a stand-in for PolyFun, and all four steps of the
+real PolyFun on PolyFun's example data, 3,475 variants with LD windows built
+from its example panel.
+
+## R and OpenBLAS
+
+R does SuSiE's matrix products in its BLAS library. With R's reference BLAS,
+one window of 15,000 variants took about an hour, and a 12-hour job timed out
+after a dozen windows. This environment uses OpenBLAS:
+
+```bash
+mamba create -n susie -c conda-forge r-base=4.4 r-susier=0.12.35 "libblas=*=*openblas"
+```
+
+Set `OPENBLAS_NUM_THREADS` to the number of CPUs the job asked for.
+`scripts/gwas2atlas.sbatch` sets it from `SLURM_CPUS_PER_TASK`. In R,
+`sessionInfo()` names the BLAS library in use.

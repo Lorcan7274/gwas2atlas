@@ -1,0 +1,26 @@
+{
+ "study": {
+  "accession_id": "GCST90479138",
+  "disease_trait": "Symptoms involving nervous and musculoskeletal systems (PheCode 781)",
+  "initial_sample_size": "1,661 African American or Afro-Caribbean cases, 115,793 African American or Afro-Caribbean controls",
+  "discovery_ancestry": [
+   "117454 African American or Afro-Caribbean (U.S.)"
+  ],
+  "full_summary_stats": "http://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90479001-GCST90480000/GCST90479138"
+ },
+ "ancestries": {
+  "_embedded": {
+   "ancestries": [
+    {
+     "type": "initial",
+     "number_of_individuals": 117454,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "African American or Afro-Caribbean"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

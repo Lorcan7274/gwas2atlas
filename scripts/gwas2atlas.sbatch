@@ -14,4 +14,5 @@ CONFIG=${1:?usage: sbatch gwas2atlas.sbatch CONFIG.yaml}
 for tool in gwas2atlas Rscript; do
   command -v "$tool" > /dev/null || { echo "FATAL: $tool is not on PATH; set SETUP" >&2; exit 1; }
 done
+export OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}
 gwas2atlas "$CONFIG"

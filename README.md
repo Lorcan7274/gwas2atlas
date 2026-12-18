@@ -6,8 +6,8 @@ summary statistics, not only those Open Targets has fine-mapped. It follows
 [Srivastava et al. (2025)](https://doi.org/10.1101/2025.07.09.663936): SuSiE
 on 3 Mb windows with UK Biobank LD, and PolyFun's priors if you ask for them.
 
-Not yet tested: the Slurm script, a GWAS with variants rarer than 1%, and
-feeding the tables to the atlas scorer.
+Not yet tested: the Slurm script, a GWAS with variants rarer than 1%,
+feeding the tables to the atlas scorer, and Sniff priors on a real GWAS.
 
 ## Install
 
@@ -17,6 +17,10 @@ pip install -e ".[genome,test]"
 
 You also need R with the `susieR` package, and `plink` 1.9 if you compute LD
 from your own panel.
+
+Use an R built against OpenBLAS: with R's reference BLAS, one 15,000-variant
+window took about an hour. [docs/details.md](docs/details.md#r-and-openblas)
+has the setup.
 
 ## Run
 
@@ -28,6 +32,12 @@ gwas2atlas config/my_gwas.yaml
 The summary statistics need columns for chromosome, position, `ref`, `alt`
 (the effect allele), and either `beta` and `se` or `z`. Give the sample size
 as a column or as `sumstats.n`.
+
+For a GWAS Catalog study, give its accession and harmonised file instead, as
+`config/gwas_catalog.yaml` does. gwas2atlas then maps the columns itself,
+takes the sample size and ancestry from the Catalog, and refuses `ld: ukb`
+for a study under 80% European. [docs/details.md](docs/details.md#gwas-catalog-studies)
+has the rules.
 
 On Slurm, run `sbatch scripts/gwas2atlas.sbatch config/my_gwas.yaml` with
 `SETUP` set to the command that loads your environment. During fine-mapping
@@ -61,7 +71,7 @@ effect to the reference allele, and set the chain files for your case:
 | Your case | `sumstats.chain` (to the LD build) | `output_chain` (to GRCh38) |
 |---|---|---|
 | `ld: ukb`, GRCh37 summary statistics | none | hg19ToHg38 |
-| `ld: ukb`, GRCh38 summary statistics | hg38ToHg19 | hg19ToHg38 |
+| `ld: ukb`, GRCh38 summary statistics, as every GWAS Catalog harmonised file | hg38ToHg19 | hg19ToHg38 |
 | GRCh38 panel from `build_1000g_panel.sh` | hg19ToHg38 for GRCh37 summary statistics | none |
 | `method: polyfun` on GRCh37 | not read | hg19ToHg38 |
 
@@ -70,7 +80,10 @@ Other cases need `finemap.ld_build`, as
 
 **`priors`** lists PolyFun's per-variant priors, such as the two
 `snpvar_meta` files in PolyFun's repository. They decide which variant ranks
-highest in a credible set.
+highest in a credible set. `priors: sniff` computes Sniff priors for the GWAS
+first, which takes a separate PolyFun environment, 65 GB of annotations and
+at least 11 hours per GWAS; [docs/details.md](docs/details.md#sniff-priors)
+has the setup.
 
 **`loci.file`** replaces the 3 Mb windows with your own regions. Narrow
 regions keep credible sets for weak signals that the windows lose.

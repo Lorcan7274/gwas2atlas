@@ -3,6 +3,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from . import abf, ld, loci, polyfun, sumstats, susie, tables
+from . import abf, catalog, ld, loci, polyfun, sniff, sumstats, susie, tables
 
 PACKAGE = Path(__file__).parent
 FIT_CODE = ["abf.py", "ld.py", "loci.py", "polyfun.py", "run.py", "susie.py", "susie_rss.R"]
@@ -50,12 +51,22 @@ def settle(cfg):
                 block[k] = []
     if "pip_min" in cfg and cfg["pip_min"] is None:
         cfg["pip_min"] = 0.0
+    if "study_id" not in cfg and from_catalog(cfg):
+        cfg["study_id"] = cfg["sumstats"].get("accession")
     cfg["study_id"] = str(cfg["study_id"])
     return cfg
 
 
+def from_catalog(cfg):
+    return (cfg.get("sumstats") or {}).get("source") == "gwas_catalog"
+
+
 def method(cfg):
     return cfg.get("finemap", {}).get("method", "susie")
+
+
+def sniff_priors(cfg):
+    return "sniff" in cfg.get("finemap", {}).get("priors", [])
 
 
 def uses_ukb_ld(cfg):
@@ -75,7 +86,10 @@ def preflight(cfg):
         sys.exit("genome_fasta is not set, so alleles cannot be checked against hg38. "
                  "Set it, or set allow_unverified_alleles: true to skip the check on purpose.")
     f = cfg.get("finemap", {})
-    if method(cfg) == "abf" and not {"beta", "se"} <= set(cfg["sumstats"]["columns"]):
+    if method(cfg) != "polyfun":
+        preflight_sumstats(cfg)
+        preflight_sniff(cfg)
+    if method(cfg) == "abf" and not from_catalog(cfg) and not {"beta", "se"} <= set(cfg["sumstats"]["columns"]):
         sys.exit("method: abf needs beta and se columns; Z-scores alone are not enough.")
     if cfg.get("output_chain") and "ld_build" not in f and not build_known(cfg):
         sys.exit("output_chain is set, but with a plink panel or method: abf the build of the fine-mapped positions "
@@ -90,17 +104,85 @@ def preflight(cfg):
     else:
         s = cfg["sumstats"]
         files += [s["path"], s.get("chain"), cfg.get("loci", {}).get("file")]
-        files += [p for p in f.get("priors", []) if "{" not in p]
+        files += [p for p in f.get("priors", []) if "{" not in p and not sniff_priors(cfg)]
         if f.get("ld_bfile") and f.get("ld") != "ukb":
             files.append(f["ld_bfile"] + ".bed")
     missing = [str(p) for p in files if p and not os.path.exists(p)]
     if missing:
         sys.exit(f"These files do not exist: {', '.join(missing)}")
+    chain = cfg.get("sumstats", {}).get("chain")
+    if method(cfg) != "polyfun" and from_catalog(cfg) and chain and catalog.chain_source(chain) == "hg19":
+        sys.exit(f"sumstats.chain {chain} lifts from GRCh37, but GWAS Catalog harmonised files are on GRCh38. "
+                 "Use a GRCh38-to-GRCh37 chain such as hg38ToHg19.over.chain.gz.")
     for template in cfg.get("after", []):
         try:
             template.format(**after_paths(cfg, Path(cfg["out_dir"])))
         except (KeyError, IndexError, ValueError, AttributeError) as e:
             sys.exit(f"after command {template!r} cannot be filled in ({e}); write a literal brace as {{{{ or }}}}.")
+
+
+def preflight_sumstats(cfg):
+    s = cfg["sumstats"]
+    if s.get("source") not in (None, "file", "gwas_catalog"):
+        sys.exit(f"sumstats.source should be gwas_catalog or left out, not {s['source']!r}")
+    if not from_catalog(cfg):
+        return
+    accession = str(s.get("accession", ""))
+    if not re.fullmatch(r"GCST\d+", accession):
+        sys.exit("sumstats.source: gwas_catalog needs sumstats.accession, the study's accession such as GCST90027158.")
+    named = re.search(r"GCST\d+", Path(s["path"]).name)
+    if named and named[0] != accession:
+        sys.exit(f"sumstats.path {s['path']} names {named[0]}, but sumstats.accession is {accession}.")
+    if "columns" in s or "n" in s:
+        sys.exit("With source: gwas_catalog the columns and sample size come from the file and the GWAS Catalog; "
+                 "remove sumstats.columns and sumstats.n.")
+    if ld_build(cfg) == "hg19" and not s.get("chain"):
+        sys.exit("GWAS Catalog harmonised files are on GRCh38 and UK Biobank LD is on GRCh37. Set sumstats.chain to a "
+                 "GRCh38-to-GRCh37 chain such as hg38ToHg19.over.chain.gz, and output_chain to hg19ToHg38.over.chain.gz.")
+
+
+def preflight_sniff(cfg):
+    if not sniff_priors(cfg):
+        return
+    if cfg["finemap"]["priors"] != ["sniff"]:
+        sys.exit("finemap.priors is either sniff or a list of prior files, not both.")
+    if not uses_ukb_ld(cfg):
+        sys.exit("priors: sniff needs method: susie with ld: ukb, because the Sniff annotations and PolyFun's LD "
+                 "scores are for UK Biobank variants on GRCh37.")
+    s = cfg.get("sniff") or {}
+    absent = [f"sniff.{k}" for k in ("polyfun", "python", "annotations") if not s.get(k)]
+    if absent:
+        sys.exit(f"priors: sniff needs {', '.join(absent)}, as config/example.yaml shows.")
+    scripts = [str(Path(s["polyfun"]) / n) for n in sniff.SCRIPTS if not (Path(s["polyfun"]) / n).exists()]
+    if scripts:
+        sys.exit(f"sniff.polyfun should be a checkout of PolyFun's sniff-paper branch, but it lacks {', '.join(scripts)}.")
+    if not (os.path.isfile(s["python"]) and os.access(s["python"], os.X_OK)):
+        sys.exit(f"sniff.python {s['python']} is not a program; give the python of PolyFun's own environment.")
+    missing = sniff.missing_files(s["annotations"])
+    if missing:
+        sys.exit(f"sniff.annotations {s['annotations']} lacks {len(missing)} of the {len(sniff.needed())} files "
+                 f"PolyFun needs, such as {missing[0]}. Run gwas2atlas-sniff-annotations {s['annotations']} "
+                 "to download them.")
+
+
+def study_metadata(cfg, out):
+    """The GWAS Catalog's record of the study, after checking that its ancestry suits the LD reference."""
+    accession = cfg["sumstats"]["accession"]
+    try:
+        meta = catalog.fetch_study(accession, out)
+    except ValueError as e:
+        sys.exit(str(e))
+    say(f"[0 study] {accession}: {meta['study'].get('disease_trait')}; discovery samples: "
+        f"{catalog.describe_ancestry(meta['ancestries'])}")
+    if uses_ukb_ld(cfg):
+        try:
+            catalog.check_ancestry(meta)
+        except ValueError as e:
+            if not cfg.get("allow_ancestry_mismatch", False):
+                sys.exit(str(e))
+            say(f"[0 study] allow_ancestry_mismatch is set, so UK Biobank LD is used anyway: {e}")
+    cfg.setdefault("trait", meta["study"].get("disease_trait") or accession)
+    return meta
 
 
 def fingerprint(*parts):
@@ -118,17 +200,26 @@ def code_hash(names):
     return fingerprint(*[hashlib.sha256((PACKAGE / n).read_bytes()).hexdigest() for n in names])
 
 
-def stage_sumstats(cfg, out):
+def stage_sumstats(cfg, out, meta=None):
     s = cfg["sumstats"]
     path, key_path = out / "sumstats.parquet", out / "sumstats.key"
-    key = fingerprint(s, stamp(s["path"]), stamp(s.get("chain")), code_hash(["sumstats.py", "run.py"]))
+    key = fingerprint(s, meta, stamp(s["path"]), stamp(s.get("chain")),
+                      code_hash(["sumstats.py", "catalog.py", "run.py"]))
     if path.exists() and key_path.exists() and key_path.read_text() == key:
         say(f"[1 sumstats] reusing {path}")
         return pd.read_parquet(path), key
     if path.exists():
         say(f"[1 sumstats] {path} was made from other settings, another input or older code; rebuilding it")
-    df = sumstats.load_sumstats(s["path"], s["columns"], n=s.get("n"), sep=s.get("sep", "\t"),
-                                min_maf=s.get("min_maf", 0.001), min_info=s.get("min_info", 0.6))
+    if meta is None:
+        df = sumstats.load_sumstats(s["path"], s["columns"], n=s.get("n"), sep=s.get("sep", "\t"),
+                                    min_maf=s.get("min_maf", 0.001), min_info=s.get("min_info", 0.6))
+    else:
+        try:
+            df = catalog.load_sumstats(s["path"], meta, min_maf=s.get("min_maf", 0.001), min_info=s.get("min_info", 0.6))
+        except ValueError as e:
+            sys.exit(f"[1 sumstats] {e}")
+        for note in df.attrs["notes"]:
+            say(f"[1 sumstats] {note}")
     a = df.attrs
     say(f"[1 sumstats] {a['n_read']:,} rows read. Left out: {a['n_quality']:,} below min_maf or min_info or missing "
         f"those values, {a['n_invalid']:,} off chromosomes 1 to 22 or with an invalid allele or effect, "
@@ -145,6 +236,21 @@ def stage_sumstats(cfg, out):
     key_path.write_text(key)
     say(f"[1 sumstats] {len(df):,} variants -> {path}")
     return df, key
+
+
+def stage_priors(cfg, out, df, data_key):
+    """Sniff priors for this GWAS from PolyFun, which then take the place of finemap.priors."""
+    s, sm = cfg["sniff"], cfg["sumstats"]
+    maf, info = sm.get("min_maf", 0.001) or 0, sm.get("min_info", 0.6) or 0
+    scripts = [hashlib.sha256((Path(s["polyfun"]) / n).read_bytes()).hexdigest() for n in sniff.SCRIPTS]
+    annotations = [stamp(Path(s["annotations"]) / n) for n in sniff.needed()]
+    key = fingerprint(data_key, s, maf, info, annotations, scripts, code_hash(["sniff.py"]))
+    try:
+        template = sniff.compute_priors(df, s, out / "sniff", cfg["finemap"]["ld_dir"], key, maf, info, say=say)
+    except RuntimeError as e:
+        sys.exit(f"[1 priors] {e}")
+    cfg["finemap"]["priors"] = [template]
+    say(f"[1 priors] Sniff priors -> {template}")
 
 
 def stage_loci(cfg, out, df):
@@ -393,13 +499,15 @@ def main(argv=None):
         say(f"[3 finemap] read {len(paths):,} PolyFun result files: {finemapped.cs.notna().sum():,} "
             f"credible-set variants on chromosomes 1 to 22")
     else:
-        tool = None
+        tool, meta = None, study_metadata(cfg, out) if from_catalog(cfg) else None
         if method(cfg) == "susie":
             try:
                 tool = susie.version(f.get("rscript", "Rscript"))
             except RuntimeError as e:
                 sys.exit(str(e))
-        df, data_key = stage_sumstats(cfg, out)
+        df, data_key = stage_sumstats(cfg, out, meta)
+        if sniff_priors(cfg):
+            stage_priors(cfg, out, df, data_key)
         table, df = stage_loci(cfg, out, df)
         finemapped = stage_finemap(cfg, out, table, df, data_key, tool)
     stage_tables(cfg, out, finemapped)

@@ -15,6 +15,7 @@ test = ["pytest"]
 
 [project.scripts]
 gwas2atlas = "gwas2atlas.run:main"
+gwas2atlas-sniff-annotations = "gwas2atlas.sniff:fetch_main"
 
 [tool.setuptools]
 packages = ["gwas2atlas"]

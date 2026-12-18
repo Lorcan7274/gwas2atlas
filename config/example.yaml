@@ -31,7 +31,8 @@ finemap:
   ld: ukb                # UK Biobank LD in 3 Mb windows, GRCh37; the summary statistics must be GRCh37 too
   ld_dir: /path/to/ukb_ld   # each window is downloaded here on first use, then reused
   priors: []             # empty gives every variant the same prior; for PolyFun's, list its snpvar_meta.chr1_7.parquet and
-                         # snpvar_meta.chr8_22.parquet, or per-SNP files from your own PolyFun run ({chrom} allowed in the path)
+                         # snpvar_meta.chr8_22.parquet, or per-SNP files from your own PolyFun run ({chrom} allowed in the path);
+                         # sniff computes Sniff priors for this GWAS first, with the sniff block below
   max_causal: 10
   coverage: 0.95
   estimate_residual_variance: false   # PolyFun uses true; turn it on for a UK Biobank GWAS
@@ -44,6 +45,12 @@ after: []                # shell commands run once the tables exist, e.g. the jo
 # after:
 #   - sbatch --export=ALL,VARIANTS={variants},ASSIGN={assignments} /path/to/next_step.sbatch
 # placeholders: {study_id} {out_dir} {variants} {assignments} {unscored}
+
+# For priors: sniff (needs ld: ukb; docs/details.md has the setup):
+# sniff:
+#   polyfun: /path/to/polyfun_sniff               # git clone of DivyanshiSrivastava/polyfun_sniff, tag sniff-paper-v1
+#   python: /path/to/envs/polyfun/bin/python      # PolyFun's own environment
+#   annotations: /path/to/sniff_annotations       # filled once by: gwas2atlas-sniff-annotations /path/to/sniff_annotations
 
 # To convert results PolyFun has already produced (sumstats and loci are then not read), list its per-window files,
 # not the aggregated one, so that overlapping windows are merged as the README's Output section describes:
