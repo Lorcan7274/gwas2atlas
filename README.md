@@ -18,6 +18,10 @@ pip install -e ".[genome,test]"
 You also need R with the `susieR` package, and `plink` 1.9 if you compute LD
 from your own panel.
 
+Use an R built against OpenBLAS: with R's reference BLAS, one 15,000-variant
+window took about an hour. [docs/details.md](docs/details.md#r-and-openblas)
+has the setup.
+
 ## Run
 
 ```bash

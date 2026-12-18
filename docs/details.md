@@ -195,3 +195,17 @@ test machine had.
 Times leave out the LD download, and memory is the largest in each row. Time
 grows faster than the variant count: the two largest windows held about twice
 the variants of a typical one and took nearly seven times as long.
+
+## R and OpenBLAS
+
+R does SuSiE's matrix products in its BLAS library. With R's reference BLAS,
+one window of 15,000 variants took about an hour, and a 12-hour job timed out
+after a dozen windows. This environment uses OpenBLAS:
+
+```bash
+mamba create -n susie -c conda-forge r-base=4.4 r-susier=0.12.35 "libblas=*=*openblas"
+```
+
+Set `OPENBLAS_NUM_THREADS` to the number of CPUs the job asked for.
+`scripts/gwas2atlas.sbatch` sets it from `SLURM_CPUS_PER_TASK`. In R,
+`sessionInfo()` names the BLAS library in use.
