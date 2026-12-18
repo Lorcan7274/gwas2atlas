@@ -1,0 +1,45 @@
+{
+ "study": {
+  "accession_id": "GCST000510",
+  "disease_trait": "Platelet count",
+  "initial_sample_size": "2,538 European ancestry individuals, 3,477 individuals",
+  "discovery_ancestry": [
+   "2538 European (NR)",
+   "3477 NR (NR)"
+  ],
+  "full_summary_stats": "http://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST000001-GCST001000/GCST000510"
+ },
+ "ancestries": {
+  "_embedded": {
+   "ancestries": [
+    {
+     "type": "initial",
+     "number_of_individuals": 2538,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "European"
+      }
+     ]
+    },
+    {
+     "type": "initial",
+     "number_of_individuals": 3477,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "NR"
+      }
+     ]
+    },
+    {
+     "type": "replication",
+     "number_of_individuals": 1543,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "European"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

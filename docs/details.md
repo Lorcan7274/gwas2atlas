@@ -93,6 +93,93 @@ otherwise. Set `ld_build: hg38` for PolyFun results on GRCh38. Without
 `ld: ukb`, a plink panel or `method: abf` cannot tell the build, so the
 command asks for `ld_build` whenever `output_chain` is set.
 
+## GWAS Catalog studies
+
+With `sumstats.source: gwas_catalog`, gwas2atlas reads the study's harmonised
+file (`*.h.tsv.gz` in the `harmonised/` folder of its FTP directory) and asks
+version 2 of the GWAS Catalog REST API for the study's sample size and
+ancestry. The first version of the API now answers 410 Gone. The answer is
+saved as `gwas_catalog_<accession>.json` in `out_dir`, so a rerun needs no
+network.
+
+**Two formats.** Harmonised files come in two layouts, told apart by the
+header. A file in neither, or with no effect column, or with neither a
+standard error nor a p-value, stops the run with a message naming what is
+missing.
+
+| What gwas2atlas needs | Before GWAS-SSF, as GCST90027158 | GWAS-SSF, as GCST90310295 and GCST90479138 |
+|---|---|---|
+| chromosome, position | `hm_chrom`, `hm_pos` | `chromosome`, `base_pair_location` |
+| `ref`, `alt` (the effect allele) | `hm_other_allele`, `hm_effect_allele` | `other_allele`, `effect_allele` |
+| effect | `hm_beta`, else log of `hm_odds_ratio` | `beta`, else log of `odds_ratio` |
+| standard error | `standard_error`, else from `p_value` | `standard_error`, else from `p_value` or `neg_log_10_p_value` |
+| allele frequency, for `min_maf` | `hm_effect_allele_frequency` | `effect_allele_frequency` |
+| INFO score, for `min_info` | none | `info` |
+| sample size | `n` | `n`, or `num_cases` and `num_controls` |
+
+**Variants left out.** gwas2atlas drops rows with no harmonised position or
+alleles, and rows with `hm_code` 9 or 14 to 18, which the Catalog could not
+check against its reference. It keeps codes 5 to 8, palindromic variants
+(A/T or C/G) whose strand the Catalog assumed: they were 14% of the
+GCST90027158 file. A wrong assumption there flips the sign of the effect, and
+neither the Catalog nor the FASTA check can catch it.
+
+**Effects and Z-scores.** Where a row has an odds ratio and no beta, the beta
+is the log of the odds ratio. Where it has no standard error, the Z-score
+comes from the p-value and the sign of the effect. The p-value is read as
+text, so one too small for a float, such as the 5.75e-659 at APOE in
+GCST90027158, still gives the right Z-score. The log counts the variants
+each rule touched.
+
+**Sample size.** gwas2atlas takes the first of these that applies, and the
+log says which:
+
+1. `num_cases` and `num_controls` in the file for every variant: each
+   variant's effective sample size, 4 / (1/cases + 1/controls).
+2. Cases and controls in the Catalog's `initial_sample_size`: the effective
+   sample size from their totals. A case-control file's `n` column holds the
+   total, so it is not used.
+3. `n` in the file for every variant: that `n`.
+4. Otherwise, the total in `initial_sample_size`.
+
+The run stops when `initial_sample_size` cannot be read, as with "NR", cases
+with no controls, or cases counted alongside trios. Such a study can still
+run as an ordinary file with `sumstats.columns` and `sumstats.n`. The
+Catalog counts proxy cases as cases: GCST90027158's 85,934 cases include
+46,828 people with a parent who had Alzheimer's disease, which gives an
+effective sample size of 283,145. To weight proxy cases down, run the study
+as an ordinary file and set `sumstats.n` yourself.
+
+**Ancestry.** With `ld: ukb`, gwas2atlas adds up the discovery samples the
+Catalog lists as European alone. Samples of mixed or unreported ancestry
+count as not European. Below 80%, or when the Catalog gives no counts and
+some group is not European, the run stops before reading the file.
+GCST000510, for example, lists 2,538 European samples and 3,477 of
+unreported ancestry, 42% European. `allow_ancestry_mismatch: true` runs with
+UK Biobank LD anyway and says so in the log. A run with `ld_bfile` is not
+checked.
+
+**Builds.** Harmonised files are on GRCh38 and UK Biobank LD is on GRCh37,
+so `ld: ukb` needs `sumstats.chain` from GRCh38 to GRCh37 and
+`output_chain` back. Preflight stops when `sumstats.chain` is missing or
+lifts from GRCh37, which it tells from the length the chain file gives
+chromosome 1.
+
+**Real files.** Two full harmonised files, read on 4 CPUs:
+
+| Study | Format | Rows | Left out unharmonised | Sample size | Kept | Time | Peak memory |
+|---|---|---|---|---|---|---|---|
+| GCST90027158, Alzheimer's disease | before GWAS-SSF | 21,101,022 | 105,041 | 283,145, effective | 16,341,606 | 90 s | 9.9 GB |
+| GCST90310295, diastolic blood pressure | GWAS-SSF | 7,563,961 | 0 | per variant from `n`, median 1,027,890 | 7,563,959 | 27 s | 2.9 GB |
+
+In GCST90027158, 27,435 rows had only an odds ratio, and 4,651,565 fell
+below `min_maf` of 0.001 or had no allele frequency. A full `method: abf`
+run on it took 3 minutes and gave credible sets at 55 of its 56 loci.
+
+GCST90479138 has 36.9 million rows. Its first 12 million loaded in 70 s with
+a peak of 6.3 GB, so the whole file needs about 19 GB, more than the 15 GB
+test machine had.
+
 ## Time per window
 
 | GWAS variants in the window | Windows timed | Median time | Peak memory |

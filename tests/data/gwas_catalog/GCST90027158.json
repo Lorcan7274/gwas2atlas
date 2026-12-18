@@ -1,0 +1,35 @@
+{
+ "study": {
+  "accession_id": "GCST90027158",
+  "disease_trait": "Alzheimer's disease",
+  "initial_sample_size": "39,106 European ancestry clinically diagnosed cases, 46,828 European ancestry proxy cases, 401,577 European ancestry controls",
+  "discovery_ancestry": [
+   "487511 European (Belgium, Bulgaria, Czech Republic, Denmark, Finland, France, Germany, Greece, Italy, Netherlands, Norway, Portugal, Spain, Sweden, Switzerland, U.K., U.S.)"
+  ],
+  "full_summary_stats": "http://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90027001-GCST90028000/GCST90027158"
+ },
+ "ancestries": {
+  "_embedded": {
+   "ancestries": [
+    {
+     "type": "initial",
+     "number_of_individuals": 487511,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "European"
+      }
+     ]
+    },
+    {
+     "type": "replication",
+     "number_of_individuals": 301478,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "NR"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

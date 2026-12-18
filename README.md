@@ -29,6 +29,12 @@ The summary statistics need columns for chromosome, position, `ref`, `alt`
 (the effect allele), and either `beta` and `se` or `z`. Give the sample size
 as a column or as `sumstats.n`.
 
+For a GWAS Catalog study, give its accession and harmonised file instead, as
+`config/gwas_catalog.yaml` does. gwas2atlas then maps the columns itself,
+takes the sample size and ancestry from the Catalog, and refuses `ld: ukb`
+for a study under 80% European. [docs/details.md](docs/details.md#gwas-catalog-studies)
+has the rules.
+
 On Slurm, run `sbatch scripts/gwas2atlas.sbatch config/my_gwas.yaml` with
 `SETUP` set to the command that loads your environment. During fine-mapping
 the log names the region it is on, as region 37 of 215, with the time spent
@@ -61,7 +67,7 @@ effect to the reference allele, and set the chain files for your case:
 | Your case | `sumstats.chain` (to the LD build) | `output_chain` (to GRCh38) |
 |---|---|---|
 | `ld: ukb`, GRCh37 summary statistics | none | hg19ToHg38 |
-| `ld: ukb`, GRCh38 summary statistics | hg38ToHg19 | hg19ToHg38 |
+| `ld: ukb`, GRCh38 summary statistics, as every GWAS Catalog harmonised file | hg38ToHg19 | hg19ToHg38 |
 | GRCh38 panel from `build_1000g_panel.sh` | hg19ToHg38 for GRCh37 summary statistics | none |
 | `method: polyfun` on GRCh37 | not read | hg19ToHg38 |
 

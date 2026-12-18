@@ -3,6 +3,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from . import abf, ld, loci, polyfun, sumstats, susie, tables
+from . import abf, catalog, ld, loci, polyfun, sumstats, susie, tables
 
 PACKAGE = Path(__file__).parent
 FIT_CODE = ["abf.py", "ld.py", "loci.py", "polyfun.py", "run.py", "susie.py", "susie_rss.R"]
@@ -50,8 +51,14 @@ def settle(cfg):
                 block[k] = []
     if "pip_min" in cfg and cfg["pip_min"] is None:
         cfg["pip_min"] = 0.0
+    if "study_id" not in cfg and from_catalog(cfg):
+        cfg["study_id"] = cfg["sumstats"].get("accession")
     cfg["study_id"] = str(cfg["study_id"])
     return cfg
+
+
+def from_catalog(cfg):
+    return (cfg.get("sumstats") or {}).get("source") == "gwas_catalog"
 
 
 def method(cfg):
@@ -75,7 +82,9 @@ def preflight(cfg):
         sys.exit("genome_fasta is not set, so alleles cannot be checked against hg38. "
                  "Set it, or set allow_unverified_alleles: true to skip the check on purpose.")
     f = cfg.get("finemap", {})
-    if method(cfg) == "abf" and not {"beta", "se"} <= set(cfg["sumstats"]["columns"]):
+    if method(cfg) != "polyfun":
+        preflight_sumstats(cfg)
+    if method(cfg) == "abf" and not from_catalog(cfg) and not {"beta", "se"} <= set(cfg["sumstats"]["columns"]):
         sys.exit("method: abf needs beta and se columns; Z-scores alone are not enough.")
     if cfg.get("output_chain") and "ld_build" not in f and not build_known(cfg):
         sys.exit("output_chain is set, but with a plink panel or method: abf the build of the fine-mapped positions "
@@ -96,11 +105,55 @@ def preflight(cfg):
     missing = [str(p) for p in files if p and not os.path.exists(p)]
     if missing:
         sys.exit(f"These files do not exist: {', '.join(missing)}")
+    chain = cfg.get("sumstats", {}).get("chain")
+    if method(cfg) != "polyfun" and from_catalog(cfg) and chain and catalog.chain_source(chain) == "hg19":
+        sys.exit(f"sumstats.chain {chain} lifts from GRCh37, but GWAS Catalog harmonised files are on GRCh38. "
+                 "Use a GRCh38-to-GRCh37 chain such as hg38ToHg19.over.chain.gz.")
     for template in cfg.get("after", []):
         try:
             template.format(**after_paths(cfg, Path(cfg["out_dir"])))
         except (KeyError, IndexError, ValueError, AttributeError) as e:
             sys.exit(f"after command {template!r} cannot be filled in ({e}); write a literal brace as {{{{ or }}}}.")
+
+
+def preflight_sumstats(cfg):
+    s = cfg["sumstats"]
+    if s.get("source") not in (None, "file", "gwas_catalog"):
+        sys.exit(f"sumstats.source should be gwas_catalog or left out, not {s['source']!r}")
+    if not from_catalog(cfg):
+        return
+    accession = str(s.get("accession", ""))
+    if not re.fullmatch(r"GCST\d+", accession):
+        sys.exit("sumstats.source: gwas_catalog needs sumstats.accession, the study's accession such as GCST90027158.")
+    named = re.search(r"GCST\d+", Path(s["path"]).name)
+    if named and named[0] != accession:
+        sys.exit(f"sumstats.path {s['path']} names {named[0]}, but sumstats.accession is {accession}.")
+    if "columns" in s or "n" in s:
+        sys.exit("With source: gwas_catalog the columns and sample size come from the file and the GWAS Catalog; "
+                 "remove sumstats.columns and sumstats.n.")
+    if ld_build(cfg) == "hg19" and not s.get("chain"):
+        sys.exit("GWAS Catalog harmonised files are on GRCh38 and UK Biobank LD is on GRCh37. Set sumstats.chain to a "
+                 "GRCh38-to-GRCh37 chain such as hg38ToHg19.over.chain.gz, and output_chain to hg19ToHg38.over.chain.gz.")
+
+
+def study_metadata(cfg, out):
+    """The GWAS Catalog's record of the study, after checking that its ancestry suits the LD reference."""
+    accession = cfg["sumstats"]["accession"]
+    try:
+        meta = catalog.fetch_study(accession, out)
+    except ValueError as e:
+        sys.exit(str(e))
+    say(f"[0 study] {accession}: {meta['study'].get('disease_trait')}; discovery samples: "
+        f"{catalog.describe_ancestry(meta['ancestries'])}")
+    if uses_ukb_ld(cfg):
+        try:
+            catalog.check_ancestry(meta)
+        except ValueError as e:
+            if not cfg.get("allow_ancestry_mismatch", False):
+                sys.exit(str(e))
+            say(f"[0 study] allow_ancestry_mismatch is set, so UK Biobank LD is used anyway: {e}")
+    cfg.setdefault("trait", meta["study"].get("disease_trait") or accession)
+    return meta
 
 
 def fingerprint(*parts):
@@ -118,17 +171,26 @@ def code_hash(names):
     return fingerprint(*[hashlib.sha256((PACKAGE / n).read_bytes()).hexdigest() for n in names])
 
 
-def stage_sumstats(cfg, out):
+def stage_sumstats(cfg, out, meta=None):
     s = cfg["sumstats"]
     path, key_path = out / "sumstats.parquet", out / "sumstats.key"
-    key = fingerprint(s, stamp(s["path"]), stamp(s.get("chain")), code_hash(["sumstats.py", "run.py"]))
+    key = fingerprint(s, meta, stamp(s["path"]), stamp(s.get("chain")),
+                      code_hash(["sumstats.py", "catalog.py", "run.py"]))
     if path.exists() and key_path.exists() and key_path.read_text() == key:
         say(f"[1 sumstats] reusing {path}")
         return pd.read_parquet(path), key
     if path.exists():
         say(f"[1 sumstats] {path} was made from other settings, another input or older code; rebuilding it")
-    df = sumstats.load_sumstats(s["path"], s["columns"], n=s.get("n"), sep=s.get("sep", "\t"),
-                                min_maf=s.get("min_maf", 0.001), min_info=s.get("min_info", 0.6))
+    if meta is None:
+        df = sumstats.load_sumstats(s["path"], s["columns"], n=s.get("n"), sep=s.get("sep", "\t"),
+                                    min_maf=s.get("min_maf", 0.001), min_info=s.get("min_info", 0.6))
+    else:
+        try:
+            df = catalog.load_sumstats(s["path"], meta, min_maf=s.get("min_maf", 0.001), min_info=s.get("min_info", 0.6))
+        except ValueError as e:
+            sys.exit(f"[1 sumstats] {e}")
+        for note in df.attrs["notes"]:
+            say(f"[1 sumstats] {note}")
     a = df.attrs
     say(f"[1 sumstats] {a['n_read']:,} rows read. Left out: {a['n_quality']:,} below min_maf or min_info or missing "
         f"those values, {a['n_invalid']:,} off chromosomes 1 to 22 or with an invalid allele or effect, "
@@ -393,13 +455,13 @@ def main(argv=None):
         say(f"[3 finemap] read {len(paths):,} PolyFun result files: {finemapped.cs.notna().sum():,} "
             f"credible-set variants on chromosomes 1 to 22")
     else:
-        tool = None
+        tool, meta = None, study_metadata(cfg, out) if from_catalog(cfg) else None
         if method(cfg) == "susie":
             try:
                 tool = susie.version(f.get("rscript", "Rscript"))
             except RuntimeError as e:
                 sys.exit(str(e))
-        df, data_key = stage_sumstats(cfg, out)
+        df, data_key = stage_sumstats(cfg, out, meta)
         table, df = stage_loci(cfg, out, df)
         finemapped = stage_finemap(cfg, out, table, df, data_key, tool)
     stage_tables(cfg, out, finemapped)

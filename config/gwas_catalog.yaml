@@ -1,0 +1,22 @@
+# A GWAS Catalog study with UK Biobank LD. The harmonised file sets the columns, and the Catalog's API
+# gives the sample size, the ancestry check and, unless set here, study_id (the accession) and trait.
+out_dir: out/GCST90027158
+
+sumstats:
+  source: gwas_catalog
+  accession: GCST90027158
+  path: /path/to/35379992-GCST90027158-MONDO_0004975.h.tsv.gz   # from the study's harmonised/ folder on the FTP site
+  chain: /path/to/hg38ToHg19.over.chain.gz   # harmonised files are GRCh38; UK Biobank LD is GRCh37
+  min_maf: 0.001
+  min_info: 0.6
+
+genome_fasta: /path/to/hg38.fa.gz
+output_chain: /path/to/hg19ToHg38.over.chain.gz   # lifts the results back to GRCh38
+
+finemap:
+  method: susie
+  ld: ukb
+  ld_dir: /path/to/ukb_ld
+  priors: []
+
+# allow_ancestry_mismatch: true   # runs ld: ukb even when under 80% of the study's samples are of European ancestry

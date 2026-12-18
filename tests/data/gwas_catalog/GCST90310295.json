@@ -1,0 +1,44 @@
+{
+ "study": {
+  "accession_id": "GCST90310295",
+  "disease_trait": "Diastolic blood pressure",
+  "initial_sample_size": "1,028,980 European ancestry individuals",
+  "discovery_ancestry": [
+   "1028980 European (NR, U.K., U.S.)"
+  ],
+  "full_summary_stats": "http://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90310001-GCST90311000/GCST90310295"
+ },
+ "ancestries": {
+  "_embedded": {
+   "ancestries": [
+    {
+     "type": "initial",
+     "number_of_individuals": 1028980,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "European"
+      }
+     ]
+    },
+    {
+     "type": "replication",
+     "number_of_individuals": 62047,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "African unspecified"
+      }
+     ]
+    },
+    {
+     "type": "replication",
+     "number_of_individuals": 21843,
+     "ancestral_groups": [
+      {
+       "ancestral_group": "African American or Afro-Caribbean"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}
