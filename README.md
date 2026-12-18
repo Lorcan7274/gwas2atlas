@@ -6,8 +6,8 @@ summary statistics, not only those Open Targets has fine-mapped. It follows
 [Srivastava et al. (2025)](https://doi.org/10.1101/2025.07.09.663936): SuSiE
 on 3 Mb windows with UK Biobank LD, and PolyFun's priors if you ask for them.
 
-Not yet tested: the Slurm script, a GWAS with variants rarer than 1%, and
-feeding the tables to the atlas scorer.
+Not yet tested: the Slurm script, a GWAS with variants rarer than 1%,
+feeding the tables to the atlas scorer, and Sniff priors on a real GWAS.
 
 ## Install
 
@@ -80,7 +80,10 @@ Other cases need `finemap.ld_build`, as
 
 **`priors`** lists PolyFun's per-variant priors, such as the two
 `snpvar_meta` files in PolyFun's repository. They decide which variant ranks
-highest in a credible set.
+highest in a credible set. `priors: sniff` computes Sniff priors for the GWAS
+first, which takes a separate PolyFun environment, 65 GB of annotations and
+at least 11 hours per GWAS; [docs/details.md](docs/details.md#sniff-priors)
+has the setup.
 
 **`loci.file`** replaces the 3 Mb windows with your own regions. Narrow
 regions keep credible sets for weak signals that the windows lose.

@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from . import abf, catalog, ld, loci, polyfun, sumstats, susie, tables
+from . import abf, catalog, ld, loci, polyfun, sniff, sumstats, susie, tables
 
 PACKAGE = Path(__file__).parent
 FIT_CODE = ["abf.py", "ld.py", "loci.py", "polyfun.py", "run.py", "susie.py", "susie_rss.R"]
@@ -65,6 +65,10 @@ def method(cfg):
     return cfg.get("finemap", {}).get("method", "susie")
 
 
+def sniff_priors(cfg):
+    return "sniff" in cfg.get("finemap", {}).get("priors", [])
+
+
 def uses_ukb_ld(cfg):
     return method(cfg) == "susie" and cfg.get("finemap", {}).get("ld") == "ukb"
 
@@ -84,6 +88,7 @@ def preflight(cfg):
     f = cfg.get("finemap", {})
     if method(cfg) != "polyfun":
         preflight_sumstats(cfg)
+        preflight_sniff(cfg)
     if method(cfg) == "abf" and not from_catalog(cfg) and not {"beta", "se"} <= set(cfg["sumstats"]["columns"]):
         sys.exit("method: abf needs beta and se columns; Z-scores alone are not enough.")
     if cfg.get("output_chain") and "ld_build" not in f and not build_known(cfg):
@@ -99,7 +104,7 @@ def preflight(cfg):
     else:
         s = cfg["sumstats"]
         files += [s["path"], s.get("chain"), cfg.get("loci", {}).get("file")]
-        files += [p for p in f.get("priors", []) if "{" not in p]
+        files += [p for p in f.get("priors", []) if "{" not in p and not sniff_priors(cfg)]
         if f.get("ld_bfile") and f.get("ld") != "ukb":
             files.append(f["ld_bfile"] + ".bed")
     missing = [str(p) for p in files if p and not os.path.exists(p)]
@@ -134,6 +139,30 @@ def preflight_sumstats(cfg):
     if ld_build(cfg) == "hg19" and not s.get("chain"):
         sys.exit("GWAS Catalog harmonised files are on GRCh38 and UK Biobank LD is on GRCh37. Set sumstats.chain to a "
                  "GRCh38-to-GRCh37 chain such as hg38ToHg19.over.chain.gz, and output_chain to hg19ToHg38.over.chain.gz.")
+
+
+def preflight_sniff(cfg):
+    if not sniff_priors(cfg):
+        return
+    if cfg["finemap"]["priors"] != ["sniff"]:
+        sys.exit("finemap.priors is either sniff or a list of prior files, not both.")
+    if not uses_ukb_ld(cfg):
+        sys.exit("priors: sniff needs method: susie with ld: ukb, because the Sniff annotations and PolyFun's LD "
+                 "scores are for UK Biobank variants on GRCh37.")
+    s = cfg.get("sniff") or {}
+    absent = [f"sniff.{k}" for k in ("polyfun", "python", "annotations") if not s.get(k)]
+    if absent:
+        sys.exit(f"priors: sniff needs {', '.join(absent)}, as config/example.yaml shows.")
+    scripts = [str(Path(s["polyfun"]) / n) for n in sniff.SCRIPTS if not (Path(s["polyfun"]) / n).exists()]
+    if scripts:
+        sys.exit(f"sniff.polyfun should be a checkout of PolyFun's sniff-paper branch, but it lacks {', '.join(scripts)}.")
+    if not (os.path.isfile(s["python"]) and os.access(s["python"], os.X_OK)):
+        sys.exit(f"sniff.python {s['python']} is not a program; give the python of PolyFun's own environment.")
+    missing = sniff.missing_files(s["annotations"])
+    if missing:
+        sys.exit(f"sniff.annotations {s['annotations']} lacks {len(missing)} of the {len(sniff.needed())} files "
+                 f"PolyFun needs, such as {missing[0]}. Run gwas2atlas-sniff-annotations {s['annotations']} "
+                 "to download them.")
 
 
 def study_metadata(cfg, out):
@@ -207,6 +236,21 @@ def stage_sumstats(cfg, out, meta=None):
     key_path.write_text(key)
     say(f"[1 sumstats] {len(df):,} variants -> {path}")
     return df, key
+
+
+def stage_priors(cfg, out, df, data_key):
+    """Sniff priors for this GWAS from PolyFun, which then take the place of finemap.priors."""
+    s, sm = cfg["sniff"], cfg["sumstats"]
+    maf, info = sm.get("min_maf", 0.001) or 0, sm.get("min_info", 0.6) or 0
+    scripts = [hashlib.sha256((Path(s["polyfun"]) / n).read_bytes()).hexdigest() for n in sniff.SCRIPTS]
+    annotations = [stamp(Path(s["annotations"]) / n) for n in sniff.needed()]
+    key = fingerprint(data_key, s, maf, info, annotations, scripts, code_hash(["sniff.py"]))
+    try:
+        template = sniff.compute_priors(df, s, out / "sniff", cfg["finemap"]["ld_dir"], key, maf, info, say=say)
+    except RuntimeError as e:
+        sys.exit(f"[1 priors] {e}")
+    cfg["finemap"]["priors"] = [template]
+    say(f"[1 priors] Sniff priors -> {template}")
 
 
 def stage_loci(cfg, out, df):
@@ -462,6 +506,8 @@ def main(argv=None):
             except RuntimeError as e:
                 sys.exit(str(e))
         df, data_key = stage_sumstats(cfg, out, meta)
+        if sniff_priors(cfg):
+            stage_priors(cfg, out, df, data_key)
         table, df = stage_loci(cfg, out, df)
         finemapped = stage_finemap(cfg, out, table, df, data_key, tool)
     stage_tables(cfg, out, finemapped)
