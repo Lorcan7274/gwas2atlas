@@ -1,4 +1,5 @@
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -10,6 +11,14 @@ R_SCRIPT = Path(__file__).with_name("susie_rss.R")
 
 class FitError(RuntimeError):
     """SuSiE stopped on a locus."""
+
+
+def signal_name(number):
+    """The signal's name, for a message a reader can act on, or its number if Python does not know it."""
+    try:
+        return f"{signal.Signals(number).name} (signal {number})"
+    except ValueError:
+        return f"signal {number}"
 
 
 def r_error(stderr):
@@ -60,6 +69,11 @@ def run_susie(z, ld, n, work_prefix, prior_weights=None, **kwargs):
     # status 1 with an R error is SuSiE giving up on this locus; anything else (a kill, no susieR, no memory) stops the run
     if done.returncode == 1 and message and "cannot allocate" not in message:
         raise FitError(message)
+    if done.returncode < 0:
+        raise RuntimeError(f"Rscript was killed by {signal_name(-done.returncode)} on {work_prefix}"
+                           f"{', which usually means the machine ran out of memory' if -done.returncode == signal.SIGKILL else ''}"
+                           f"; a {len(z):,}-variant locus needs about {8 * len(z) ** 2 / 1e9:.1f} GB per copy of its LD matrix"
+                           f"{': ' + message if message else ''}")
     if done.returncode:
         raise RuntimeError(f"Rscript exited with status {done.returncode} on {work_prefix}: "
                            f"{message or done.stderr.strip()[-2000:]}")

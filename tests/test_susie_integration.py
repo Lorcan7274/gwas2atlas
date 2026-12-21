@@ -257,6 +257,11 @@ def test_susie_errors_keep_their_reason_and_other_r_failures_stop_the_run(tmp_pa
         with pytest.raises(RuntimeError) as e:
             susie.run_susie(np.ones(2), np.eye(2), 1000, str(tmp_path / "x"))
         assert not isinstance(e.value, susie.FitError)
+    # a kill reads as a kill: the status alone sends a reader looking for an R error that is not there
+    script.write_text("tools::pskill(Sys.getpid(), 9)\n")
+    with pytest.raises(RuntimeError, match="killed by SIGKILL") as e:
+        susie.run_susie(np.ones(2), np.eye(2), 1000, str(tmp_path / "x"))
+    assert "out of memory" in str(e.value) and "LD matrix" in str(e.value)
     script.write_text("invisible(0)\n")
     with pytest.raises(susie.FitError, match="without writing"):
         susie.run_susie(np.ones(2), np.eye(2), 1000, str(tmp_path / "x"))
