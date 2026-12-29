@@ -7,7 +7,8 @@ summary statistics, not only those Open Targets has fine-mapped. It follows
 on 3 Mb windows with UK Biobank LD, and PolyFun's priors if you ask for them.
 
 Not yet tested: the Slurm script, a GWAS with variants rarer than 1%,
-feeding the tables to the atlas scorer, and Sniff priors on a real GWAS.
+feeding the tables to the atlas scorer, Sniff priors on a real GWAS, and
+susie-torch on a whole GWAS or on a GPU.
 
 ## Install
 
@@ -15,12 +16,14 @@ feeding the tables to the atlas scorer, and Sniff priors on a real GWAS.
 pip install -e ".[genome,test]"
 ```
 
-You also need R with the `susieR` package, and `plink` 1.9 if you compute LD
-from your own panel.
+This installs [susie-torch](https://github.com/Lorcan7274/susie-torch), which
+runs SuSiE, from GitHub, so pip needs `git`. PyTorch comes with it. On Linux
+that is a download of several gigabytes that includes CUDA, and you can
+[install a CPU-only PyTorch first](https://pytorch.org/get-started/locally/)
+to avoid it. The fits run on an NVIDIA GPU when PyTorch finds one, and on the
+CPU otherwise.
 
-Use an R built against OpenBLAS: with R's reference BLAS, one 15,000-variant
-window took about an hour. [docs/details.md](docs/details.md#r-and-openblas)
-has the setup.
+You also need `plink` 1.9 if you compute LD from your own panel.
 
 ## Run
 
@@ -44,7 +47,7 @@ On Slurm, run `sbatch scripts/gwas2atlas.sbatch config/my_gwas.yaml` with
 the log names the region it is on, as region 37 of 215, with the time spent
 and an estimate of the time left. A rerun in the same
 `out_dir` reuses each region already fine-mapped with the same settings,
-input, code and susieR version, and fits the rest again.
+input, code and version of the SuSiE engine, and fits the rest again.
 
 ## Settings that matter
 
@@ -64,6 +67,13 @@ ones to get right.
 few hundred samples can report spurious credible sets: one of 525 samples
 gave 8 at one locus, and UK Biobank LD supported none of them. Use `ld: ukb` whenever the
 ancestry allows.
+
+**SuSiE engine.** `engine: torch`, the default, fits with susie-torch.
+`engine: susier` fits with susieR, which needs R. The two gave the same
+credible sets wherever they were compared, with PIPs within 0.000001.
+`device: cpu` keeps susie-torch off the GPU.
+[docs/details.md](docs/details.md#susie-engines) has the comparison, the GPU
+memory a fit takes and the R setup.
 
 **Genome build.** Set `genome_fasta` to a GRCh38 FASTA, used to orient each
 effect to the reference allele, and set the chain files for your case:
@@ -128,15 +138,19 @@ The last column counts loci where both the command and the paper's variant
 list have a set. With the authors' loci and settings, the command gives the
 published credible-set size at every locus and every published PIP to within
 0.00001. The defaults use wider windows, more causal variants, no priors and no
-residual-variance estimate.
+residual-variance estimate. All three rows were fitted with susieR, and
+susie-torch has not been run on this GWAS.
 [docs/details.md](docs/details.md) has the full comparison.
 
 ## Time and memory
 
-The PTSD GWAS has 7.0 million variants in 215 windows. On 4 CPUs,
+The PTSD GWAS has 7.0 million variants in 215 windows. On 4 CPUs with susieR,
 fine-mapping took 3.5 hours and peaked at 9.7 GB of memory. The UK Biobank
 LD for those windows took 66 minutes to download and 235 GB of disk, about
 1 GB per window, and later runs reuse it from `ld_dir`.
+
+susie-torch has not been timed on a whole GWAS. On one window of 8,000
+variants on 4 CPUs, its fit took 32 s and susieR's took 79 s.
 
 ## Tests
 

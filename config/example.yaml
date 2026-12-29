@@ -28,6 +28,9 @@ loci:
 
 finemap:
   method: susie
+  engine: torch          # susie-torch; susier fits with R's susieR instead, run through finemap.rscript (Rscript by default)
+  # device: cpu          # where susie-torch fits: left out, a GPU if PyTorch finds one and the CPU otherwise
+  # dtype: float32       # halves the memory of a fit, and moved PIPs by up to 0.003 on real loci; float64 is the default
   ld: ukb                # UK Biobank LD in 3 Mb windows, GRCh37; the summary statistics must be GRCh37 too
   ld_dir: /path/to/ukb_ld   # each window is downloaded here on first use, then reused
   priors: []             # empty gives every variant the same prior; for PolyFun's, list its snpvar_meta.chr1_7.parquet and

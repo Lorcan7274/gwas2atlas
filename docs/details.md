@@ -10,7 +10,8 @@ The test case was the European PTSD GWAS of
 authors fine-mapped their own loci, about 180 kb wide, with UK Biobank LD, at
 most two causal variants per locus, PolyFun's priors and
 `estimate_residual_variance` on. The defaults fine-map 3 Mb windows with ten
-causal variants, no priors and `estimate_residual_variance` off.
+causal variants, no priors and `estimate_residual_variance` off. Every run in
+this section was fitted with susieR.
 
 | Settings | Loci with a credible set | Top variant matches the paper's |
 |---|---|---|
@@ -81,8 +82,8 @@ PolyFun's aggregated file splits a set that crosses a 1 Mb boundary in two.
   Srivastava's PolyFun fork leaves such windows out by default, and upstream
   PolyFun keeps them.
 - A region where SuSiE does not converge is kept, and the log names it.
-  Other R failures, such as a missing susieR or running out of memory, stop
-  the run.
+  Other failures, such as a SuSiE engine that will not load or a machine
+  that runs out of memory, stop the run.
 
 ## Genome builds
 
@@ -192,6 +193,7 @@ test machine had.
 | 12,000 to 14,000 | 3 | 2 min 50 s | 6.3 GB |
 | 14,000 to 16,245 | 2 | 5 min 20 s | 9.7 GB |
 
+susieR fitted these windows, and susie-torch has not been timed on them.
 Times leave out the LD download, and memory is the largest in each row. Time
 grows faster than the variant count: the two largest windows held about twice
 the variants of a typical one and took nearly seven times as long.
@@ -279,9 +281,63 @@ gwas2atlas runs, against a stand-in for PolyFun, and all four steps of the
 real PolyFun on PolyFun's example data, 3,475 variants with LD windows built
 from its example panel.
 
-## R and OpenBLAS
+## SuSiE engines
 
-R does SuSiE's matrix products in its BLAS library. With R's reference BLAS,
+gwas2atlas fits each region with
+[susie-torch](https://github.com/Lorcan7274/susie-torch), a PyTorch
+implementation of SuSiE, inside its own process. With
+`finemap.engine: susier` it starts R for each region and fits with susieR.
+
+**Settings.** Both engines fit the model PolyFun fits. Each effect starts
+from a prior variance of 0.0001, and a credible set counts only if every pair
+of its variants has an absolute correlation of at least 0.5. Both are given
+the LD rounded to float32 and the sample size cut to a whole number, so they
+fit the same numbers. susie-torch follows susieR 0.12.35. susieR 0.14.2
+applies unequal prior weights differently, so with `priors` and that release
+the two engines can differ.
+
+**Agreement.** The engines have been compared on:
+
+- One simulated region under seven settings, in gwas2atlas's tests, which fit
+  with both engines wherever R is installed. The PIPs agree to within
+  0.000001, and the credible sets, convergence and LD mismatch match.
+- One UK Biobank window, chr22:40,000,001-43,000,001, with 8,000 of its
+  18,343 variants and Z-scores drawn from its LD, run through gwas2atlas with
+  each engine. Both gave the same three credible sets, 20 variants in all,
+  with PIPs within 5e-10.
+- Twenty loci of the Alzheimer's disease GWAS GCST90027158 with UK Biobank
+  LD, in
+  [susie-torch's validation](https://github.com/Lorcan7274/susie-torch/blob/main/validation/README.md#real-gwas-loci).
+  susie-torch's command line fitted the files gwas2atlas wrote for susieR. It
+  gave the same credible sets, with PIPs within 4.5e-9.
+
+No whole GWAS has been fitted with susie-torch through gwas2atlas, and
+gwas2atlas has not run it on a GPU.
+
+**Speed.** On the chromosome 22 window above, on 4 CPUs, the fit took 32 s
+with susie-torch and 79 s with susieR on OpenBLAS.
+[susie-torch's benchmark](https://github.com/Lorcan7274/susie-torch/blob/main/bench/README.md)
+has it 2 to 3 times faster than susieR on 8 CPU cores. On an NVIDIA H200 it
+was 11 times faster at 2,000 variants and 82 times faster at 16,000.
+
+**Device and precision.** The fits run on a GPU when PyTorch finds one, and
+the log names the device when fine-mapping starts. `finemap.device: cpu`
+keeps them on the CPU, and `cuda:1` picks the second GPU. In susie-torch's
+benchmark a fit of 16,000 variants used 11.5 GiB of GPU memory. When a region
+does not fit in the GPU's memory, gwas2atlas fits it on the CPU and the log
+names the region. `finemap.dtype: float32` halves the memory. On the twenty
+Alzheimer's loci it gave the same credible sets as float64, with PIPs up to
+0.0028 away at APOE. On the CPU, set `OMP_NUM_THREADS` to the number of CPUs
+the job asked for, as `scripts/gwas2atlas.sbatch` does.
+
+**Reruns.** Each saved fit records the engine, its version and, for
+susie-torch, the commit pip installed it from. A rerun fits a region again
+after a change of `engine` or `dtype`, and reuses it after a change of
+`device`.
+
+**R and OpenBLAS.** `engine: susier` needs R with the `susieR` package, and
+`finemap.rscript` when the `Rscript` to use is not the first on `PATH`. R
+does SuSiE's matrix products in its BLAS library. With R's reference BLAS,
 one window of 15,000 variants took about an hour, and a 12-hour job timed out
 after a dozen windows. This environment uses OpenBLAS:
 
