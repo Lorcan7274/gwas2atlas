@@ -382,3 +382,48 @@ def test_a_device_torch_cannot_use_is_refused_by_name():
         assert susie.torch_device() == "cpu"
         with pytest.raises(RuntimeError, match="no NVIDIA GPU"):
             susie.torch_device("cuda")
+
+
+def ukb_run(tmp_path, **finemap):
+    _, r, z = simulate(np.random.default_rng(7))
+    pos = 1_000_000 + 1_000 * np.arange(N_SNPS)
+    write_ukb_windows(tmp_path, pos, r)
+    write_gwas(tmp_path, pos, z)
+    return run_config(tmp_path, {"method": "susie", "ld": "ukb", "ld_dir": str(tmp_path), "ld_build": "hg38", **finemap})
+
+
+def test_the_default_engine_is_susie_torch_on_the_device_and_in_the_precision_asked_for(tmp_path, monkeypatch, capsys):
+    real, seen = susie.fit_torch, []
+    monkeypatch.setattr(susie, "fit_torch", lambda *a, **kw: seen.append((kw["device"], kw["dtype"])) or real(*a, **kw))
+    monkeypatch.setattr(susie, "run_susie", lambda *a, **kw: pytest.fail("the R script ran"))
+    ukb_run(tmp_path, device="cpu", dtype="float32")
+    assert seen and set(seen) == {("cpu", "float32")}
+    assert f"fitting with {susie.torch_version()} on cpu in float32" in capsys.readouterr().out
+
+
+@needs_susie
+def test_engine_susier_fits_with_the_rscript_named(tmp_path, monkeypatch, capsys):
+    real, seen, rscript = susie.run_susie, [], shutil.which("Rscript")
+    monkeypatch.setattr(susie, "run_susie", lambda *a, **kw: seen.append(kw["rscript"]) or real(*a, **kw))
+    monkeypatch.setattr(susie, "fit_torch", lambda *a, **kw: pytest.fail("susie-torch ran"))
+    ukb_run(tmp_path, engine="susier", rscript=rscript)
+    assert seen and set(seen) == {rscript}
+    assert f"fitting with susieR {susie.version()}" in capsys.readouterr().out
+
+
+def test_the_log_names_the_locus_refitted_on_the_cpu(tmp_path, monkeypatch, capsys):
+    import susie_torch
+    import torch
+
+    real = susie_torch.fit
+
+    def fit(*args, device=None, **kwargs):
+        if torch.device(device).type == "cuda":
+            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+        return real(*args, device=device, **kwargs)
+
+    monkeypatch.setattr(susie_torch, "fit", fit)
+    monkeypatch.setattr(susie, "torch_device", lambda device=None: device)
+    a = ukb_run(tmp_path, device="cuda")
+    assert a.studyLocusId.nunique() == 2
+    assert f"locus chr1_1_3000001: the GPU ran out of memory on {N_SNPS} variants" in capsys.readouterr().out

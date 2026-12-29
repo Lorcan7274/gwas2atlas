@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -160,3 +161,40 @@ def test_the_log_says_which_region_is_running_and_how_long_is_left(tmp_path, toy
     out = capsys.readouterr().out
     assert "region 1 of 2 (locus 1), 0 s elapsed" in out and "region 2 of 2 (locus 2)" in out and "left" in out
     assert [run.duration(x) for x in (42, 754, 3900)] == ["42 s", "13 min", "1 h 05 min"]
+
+
+def susie_config(tmp_path, toy_sumstats, **finemap):
+    cfg = write(tmp_path, toy_sumstats)
+    # ld_url names a folder with no LD, so a run these tests fail to stop cannot download any
+    edit(cfg, method="susie", ld="ukb", ld_dir=str(tmp_path / "ld"), ld_url=f"file://{tmp_path}/no_ld", ld_build="hg38",
+         **finemap)
+    return cfg
+
+
+@pytest.mark.parametrize("finemap, named", [
+    ({"engine": "rscript"}, "finemap.engine"),
+    ({"rscript": "/usr/bin/Rscript"}, "finemap.rscript"),
+    ({"engine": "susier", "device": "cpu"}, "finemap.device"),
+    ({"engine": "susier", "dtype": "float32"}, "finemap.dtype"),
+    ({"dtype": "float16"}, "finemap.dtype"),
+])
+def test_engine_settings_that_cannot_take_effect_stop_the_run_before_any_work(tmp_path, toy_sumstats, finemap, named):
+    with pytest.raises(SystemExit, match=named):
+        run.main([susie_config(tmp_path, toy_sumstats, **finemap)])
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_device_torch_cannot_use_stops_the_run_before_the_summary_statistics_are_read(tmp_path, toy_sumstats):
+    with pytest.raises(SystemExit, match="finemap.device 'warp9'"):
+        run.main([susie_config(tmp_path, toy_sumstats, device="warp9")])
+    assert not (tmp_path / "out" / "sumstats.parquet").exists()
+
+
+def test_a_fit_is_reused_on_another_device_but_not_in_another_precision_or_from_another_engine():
+    locus = SimpleNamespace(chrom="1", start=1, end=1000)
+
+    def key(tool="susie-torch 0.1.0", **finemap):
+        return run.locus_key({"finemap": finemap}, "data", locus, tool)
+
+    assert key() == key(device="cuda") == key(engine="torch")
+    assert len({key(), key(dtype="float32"), key("susieR 0.12.35", engine="susier")}) == 3

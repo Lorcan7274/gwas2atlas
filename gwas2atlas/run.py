@@ -16,8 +16,8 @@ from . import abf, catalog, ld, loci, polyfun, sniff, sumstats, susie, tables
 
 PACKAGE = Path(__file__).parent
 FIT_CODE = ["abf.py", "ld.py", "loci.py", "polyfun.py", "run.py", "susie.py", "susie_rss.R"]
-# settings that say where to find things or how to filter the results, never what a fit gives
-NOT_IN_FIT = {"ld_dir", "ld_url", "rscript", "plink", "max_ld_mismatch", "results"}
+# settings that say where to find things or how to filter the results, never what a fit gives; the key names the engine itself
+NOT_IN_FIT = {"ld_dir", "ld_url", "rscript", "plink", "max_ld_mismatch", "results", "engine", "device"}
 NUMBERS = {"sumstats": ["n", "min_maf", "min_info"], "loci": ["p_threshold", "gap", "pad"],
            "finemap": ["max_causal", "coverage", "max_ld_mismatch", "prior_sd"], None: ["pip_min"]}
 LISTS = {"finemap": ["priors", "results"], None: ["after"]}
@@ -65,6 +65,10 @@ def method(cfg):
     return cfg.get("finemap", {}).get("method", "susie")
 
 
+def engine(cfg):
+    return cfg.get("finemap", {}).get("engine", "torch")
+
+
 def sniff_priors(cfg):
     return "sniff" in cfg.get("finemap", {}).get("priors", [])
 
@@ -89,6 +93,8 @@ def preflight(cfg):
     if method(cfg) != "polyfun":
         preflight_sumstats(cfg)
         preflight_sniff(cfg)
+    if method(cfg) == "susie":
+        preflight_engine(cfg)
     if method(cfg) == "abf" and not from_catalog(cfg) and not {"beta", "se"} <= set(cfg["sumstats"]["columns"]):
         sys.exit("method: abf needs beta and se columns; Z-scores alone are not enough.")
     if cfg.get("output_chain") and "ld_build" not in f and not build_known(cfg):
@@ -163,6 +169,21 @@ def preflight_sniff(cfg):
         sys.exit(f"sniff.annotations {s['annotations']} lacks {len(missing)} of the {len(sniff.needed())} files "
                  f"PolyFun needs, such as {missing[0]}. Run gwas2atlas-sniff-annotations {s['annotations']} "
                  "to download them.")
+
+
+def preflight_engine(cfg):
+    f = cfg.get("finemap", {})
+    if engine(cfg) not in ("torch", "susier"):
+        sys.exit(f"finemap.engine should be torch or susier, not {f['engine']!r}")
+    if engine(cfg) == "torch" and "rscript" in f:
+        sys.exit("finemap.rscript is set, but the fits run in susie-torch, which does not use R. "
+                 "Set finemap.engine: susier to fit with susieR, or remove finemap.rscript.")
+    unused = [f"finemap.{k}" for k in ("device", "dtype") if k in f]
+    if engine(cfg) == "susier" and unused:
+        sys.exit(f"{' and '.join(unused)} only apply to susie-torch, but finemap.engine is susier. "
+                 "Remove them, or remove finemap.engine to fit with susie-torch.")
+    if f.get("dtype", "float64") not in ("float64", "float32"):
+        sys.exit(f"finemap.dtype should be float64 or float32, not {f['dtype']!r}")
 
 
 def study_metadata(cfg, out):
@@ -319,11 +340,16 @@ def finemap_locus(cfg, work, locus, g):
     say(f"[3 finemap] locus {locus.locus_id}: {found:,} of {n_before:,} variants are in the LD reference{note}")
     if len(g) < 2:
         return None
-    pip, cs, mismatch, converged = susie.run_susie(
-        g.z_panel.to_numpy(), r, g.n.median(), prefix, prior_weights=priors,
-        max_causal=f.get("max_causal", 10), coverage=coverage, rscript=f.get("rscript", "Rscript"),
-        estimate_residual_variance=f.get("estimate_residual_variance", False),
-        check_ld=f.get("max_ld_mismatch", 0.2) is not None)
+    settings = dict(prior_weights=priors, max_causal=f.get("max_causal", 10), coverage=coverage,
+                    estimate_residual_variance=f.get("estimate_residual_variance", False),
+                    check_ld=f.get("max_ld_mismatch", 0.2) is not None)
+    if engine(cfg) == "susier":
+        fit = susie.run_susie(g.z_panel.to_numpy(), r, g.n.median(), prefix, rscript=f.get("rscript", "Rscript"), **settings)
+    else:
+        fit = susie.fit_torch(g.z_panel.to_numpy(), r, g.n.median(), device=f.get("device"),
+                              dtype=f.get("dtype", "float64"), **settings,
+                              say=lambda note: say(f"[3 finemap] locus {locus.locus_id}: {note}"))
+    pip, cs, mismatch, converged = fit
     return g.assign(pip=pip, cs=cs, ld_mismatch=float("nan") if mismatch is None else mismatch, converged=converged)
 
 
@@ -499,16 +525,22 @@ def main(argv=None):
         say(f"[3 finemap] read {len(paths):,} PolyFun result files: {finemapped.cs.notna().sum():,} "
             f"credible-set variants on chromosomes 1 to 22")
     else:
-        tool, meta = None, study_metadata(cfg, out) if from_catalog(cfg) else None
+        tool, where, meta = None, "", study_metadata(cfg, out) if from_catalog(cfg) else None
         if method(cfg) == "susie":
             try:
-                tool = susie.version(f.get("rscript", "Rscript"))
+                if engine(cfg) == "susier":
+                    tool = f"susieR {susie.version(f.get('rscript', 'Rscript'))}"
+                else:
+                    tool = susie.torch_version()
+                    where = f" on {susie.torch_device(f.get('device'))} in {f.get('dtype', 'float64')}"
             except RuntimeError as e:
                 sys.exit(str(e))
         df, data_key = stage_sumstats(cfg, out, meta)
         if sniff_priors(cfg):
             stage_priors(cfg, out, df, data_key)
         table, df = stage_loci(cfg, out, df)
+        if tool:
+            say(f"[3 finemap] fitting with {tool}{where}")
         finemapped = stage_finemap(cfg, out, table, df, data_key, tool)
     stage_tables(cfg, out, finemapped)
     stage_after(cfg, out)
