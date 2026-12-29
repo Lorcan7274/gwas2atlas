@@ -286,7 +286,8 @@ from its example panel.
 gwas2atlas fits each region with
 [susie-torch](https://github.com/Lorcan7274/susie-torch), a PyTorch
 implementation of SuSiE, inside its own process. With
-`finemap.engine: susier` it starts R for each region and fits with susieR.
+`finemap.engine: susier`, or with `finemap.rscript` set and no engine, it
+starts R for each region and fits with susieR.
 
 **Settings.** Both engines fit the model PolyFun fits. Each effect starts
 from a prior variance of 0.0001, and a credible set counts only if every pair

@@ -515,6 +515,16 @@ def test_engine_susier_fits_with_the_rscript_named(tmp_path, monkeypatch, capsys
     assert f"fitting with susieR {susie.version()}" in capsys.readouterr().out
 
 
+def test_naming_an_rscript_is_enough_to_fit_with_susier(tmp_path, monkeypatch, capsys):
+    real, seen = susie.fit_torch, []
+    monkeypatch.setattr(susie, "version", lambda rscript: "0.12.35")
+    monkeypatch.setattr(susie, "run_susie", lambda z, r, n, prefix, rscript, **kw: seen.append(rscript) or real(z, r, n, **kw))
+    monkeypatch.setattr(susie, "fit_torch", lambda *a, **kw: pytest.fail("susie-torch ran"))
+    ukb_run(tmp_path, rscript="/opt/R/bin/Rscript")
+    assert seen and set(seen) == {"/opt/R/bin/Rscript"}
+    assert "fitting with susieR 0.12.35" in capsys.readouterr().out
+
+
 def test_the_log_names_the_locus_refitted_on_the_cpu(tmp_path, monkeypatch, capsys):
     a_gpu_where_fits_fail(monkeypatch)
     a = ukb_run(tmp_path)

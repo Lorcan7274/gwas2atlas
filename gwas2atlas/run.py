@@ -66,7 +66,9 @@ def method(cfg):
 
 
 def engine(cfg):
-    return cfg.get("finemap", {}).get("engine", "torch")
+    """susie-torch, unless the config asks for susieR or names the Rscript to run it with."""
+    f = cfg.get("finemap", {})
+    return f.get("engine", "susier" if "rscript" in f else "torch")
 
 
 def sniff_priors(cfg):
@@ -177,12 +179,12 @@ def preflight_engine(cfg):
     if engine(cfg) not in ("torch", "susier"):
         sys.exit(f"finemap.engine should be torch or susier, not {f['engine']!r}")
     if engine(cfg) == "torch" and "rscript" in f:
-        sys.exit("finemap.rscript is set, but the fits run in susie-torch, which does not use R. "
-                 "Set finemap.engine: susier to fit with susieR, or remove finemap.rscript.")
+        sys.exit("finemap.rscript is set, but finemap.engine is torch, which does not use R. Remove one of them.")
     unused = [f"finemap.{k}" for k in ("device", "dtype") if k in f]
     if engine(cfg) == "susier" and unused:
-        sys.exit(f"{' and '.join(unused)} only {'apply' if len(unused) > 1 else 'applies'} to susie-torch, but "
-                 f"finemap.engine is susier. Remove {'them' if len(unused) > 1 else 'it'}, or remove finemap.engine "
+        asked = "finemap.engine is susier" if "engine" in f else "finemap.rscript is set, so the fits run in susieR"
+        sys.exit(f"{' and '.join(unused)} only {'apply' if len(unused) > 1 else 'applies'} to susie-torch, but {asked}. "
+                 f"Remove {'them' if len(unused) > 1 else 'it'}, or remove finemap.{'engine' if 'engine' in f else 'rscript'} "
                  "to fit with susie-torch.")
     if f.get("dtype", "float64") not in ("float64", "float32"):
         sys.exit(f"finemap.dtype should be float64 or float32, not {f['dtype']!r}")

@@ -173,7 +173,8 @@ def susie_config(tmp_path, toy_sumstats, **finemap):
 
 @pytest.mark.parametrize("finemap, named", [
     ({"engine": "rscript"}, "finemap.engine"),
-    ({"rscript": "/usr/bin/Rscript"}, "finemap.rscript"),
+    ({"engine": "torch", "rscript": "/usr/bin/Rscript"}, "finemap.rscript is set, but finemap.engine is torch"),
+    ({"rscript": "/usr/bin/Rscript", "device": "cpu"}, "finemap.device only applies to susie-torch, but finemap.rscript"),
     ({"engine": "susier", "device": "cpu"}, "finemap.device only applies to susie-torch"),
     ({"engine": "susier", "device": "cpu", "dtype": "float32"}, "finemap.device and finemap.dtype only apply to"),
     ({"dtype": "float16"}, "finemap.dtype"),
@@ -194,12 +195,18 @@ def test_susie_settings_that_cannot_take_effect_stop_the_run_before_any_work(tmp
     ({"device": "mps"}, "finemap.device 'mps'"),
     ({"device": 0}, "finemap.device 0"),
     ({"engine": "susier", "rscript": "no-such-rscript"}, "no-such-rscript cannot be run"),
+    ({"rscript": "no-such-rscript"}, "no-such-rscript cannot be run"),
 ])
 def test_an_engine_that_cannot_fit_stops_the_run_before_the_summary_statistics_are_read(tmp_path, toy_sumstats, finemap,
                                                                                         named):
     with pytest.raises(SystemExit, match=named):
         run.main([susie_config(tmp_path, toy_sumstats, **finemap)])
     assert not (tmp_path / "out" / "sumstats.parquet").exists()
+
+
+def test_the_engine_is_susie_torch_unless_the_config_asks_for_susier_or_names_an_rscript():
+    asked = ({}, {"rscript": "Rscript"}, {"engine": "susier"}, {"engine": "torch", "rscript": "Rscript"})
+    assert [run.engine({"finemap": f}) for f in asked] == ["torch", "susier", "susier", "torch"]
 
 
 def test_a_fit_is_keyed_by_its_precision_and_the_tool_that_made_it_but_not_by_its_device():
