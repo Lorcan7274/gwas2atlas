@@ -301,6 +301,12 @@ the two engines can differ.
 - One simulated region under seven settings, in gwas2atlas's tests, which fit
   with both engines wherever R is installed. The PIPs agree to within
   0.000001, and the credible sets, convergence and LD mismatch match.
+- 300 random simulated regions of 2 to 149 variants, each under random
+  settings. Both engines stopped on the same 10 regions with the same error.
+  On the other 290 the PIPs agree to within 0.000001, and convergence and LD
+  mismatch match. The credible sets match in all 221 regions fitted at a
+  coverage below 1. At `coverage: 1` they match in 68 of 69 regions and
+  differ by one variant in the other.
 - One UK Biobank window, chr22:40,000,001-43,000,001, with 8,000 of its
   18,343 variants and Z-scores drawn from its LD, run through gwas2atlas with
   each engine. Both gave the same three credible sets, 20 variants in all,
@@ -322,13 +328,21 @@ was 11 times faster at 2,000 variants and 82 times faster at 16,000.
 
 **Device and precision.** The fits run on a GPU when PyTorch finds one, and
 the log names the device when fine-mapping starts. `finemap.device: cpu`
-keeps them on the CPU, and `cuda:1` picks the second GPU. In susie-torch's
-benchmark a fit of 16,000 variants used 11.5 GiB of GPU memory. When a region
-does not fit in the GPU's memory, gwas2atlas fits it on the CPU and the log
-names the region. `finemap.dtype: float32` halves the memory. On the twenty
-Alzheimer's loci it gave the same credible sets as float64, with PIPs up to
-0.0028 away at APOE. On the CPU, set `OMP_NUM_THREADS` to the number of CPUs
-the job asked for, as `scripts/gwas2atlas.sbatch` does.
+keeps them on the CPU, and `cuda:1` picks the second GPU. Any other name, or
+a GPU PyTorch does not find, stops the run before the summary statistics are
+read. In susie-torch's benchmark a fit of 16,000 variants used 11.5 GiB of
+GPU memory. When a region does not fit in the GPU's memory, gwas2atlas fits
+it on the CPU and the log names the region.
+
+`finemap.dtype: float32` fits in single precision, which takes less memory.
+On the chromosome 22 window above, on the CPU, the float64 fit added 2.0 GB
+to the memory gwas2atlas was using and the float32 fit added 0.7 GB. The two
+gave the same credible sets, with PIPs within 2e-8. On the twenty Alzheimer's
+loci float32 also gave the same credible sets as float64, with PIPs up to
+0.0028 away at APOE.
+
+On the CPU, set `OMP_NUM_THREADS` to the number of CPUs the job asked for, as
+`scripts/gwas2atlas.sbatch` does.
 
 **Reruns.** Each saved fit records the engine, its version and, for
 susie-torch, the commit pip installed it from. A rerun fits a region again

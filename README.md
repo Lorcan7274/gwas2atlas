@@ -69,8 +69,9 @@ gave 8 at one locus, and UK Biobank LD supported none of them. Use `ld: ukb` whe
 ancestry allows.
 
 **SuSiE engine.** `engine: torch`, the default, fits with susie-torch.
-`engine: susier` fits with susieR, which needs R. The two gave the same
-credible sets wherever they were compared, with PIPs within 0.000001.
+`engine: susier` fits with susieR, which needs R. At a coverage below 1 the
+two gave the same credible sets in every comparison, with PIPs within
+0.000001.
 `device: cpu` keeps susie-torch off the GPU.
 [docs/details.md](docs/details.md#susie-engines) has the comparison, the GPU
 memory a fit takes and the R setup.
