@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 from types import SimpleNamespace
@@ -279,9 +280,12 @@ def test_susie_errors_keep_their_reason_and_other_r_failures_stop_the_run(tmp_pa
 
 
 @needs_susie
-def test_the_susier_version_is_read_and_a_missing_r_stops_the_run():
+def test_the_susier_version_is_read():
     assert susie.version()[0].isdigit()
-    with pytest.raises((RuntimeError, OSError)):
+
+
+def test_an_rscript_that_cannot_be_run_is_named():
+    with pytest.raises(RuntimeError, match="no-such-rscript cannot be run.*finemap.rscript"):
         susie.version("no-such-rscript")
 
 
@@ -329,29 +333,102 @@ def test_susie_torch_fits_the_ld_as_the_r_script_reads_it():
     assert np.array_equal(susie.fit_torch(z, r, N_GWAS)[0], susie.fit_torch(z, r.astype(np.float32), N_GWAS)[0])
 
 
+def test_susie_torch_is_given_the_r_scripts_settings_and_the_ones_asked_for(monkeypatch):
+    import susie_torch
+
+    real, seen = susie_torch.fit, {}
+    monkeypatch.setattr(susie_torch, "fit", lambda z, r, n, **kw: seen.update(kw, n=n) or real(z, r, n, **kw))
+    _, r, z = simulate(np.random.default_rng(7))
+    susie.fit_torch(z, r, 2000.6, max_causal=3, coverage=0.9, estimate_residual_variance=True, check_ld=False,
+                    device="cpu", dtype="float32")
+    assert seen == {"n": 2000, "L": 3, "scaled_prior_variance": 1e-4, "prior_weights": None, "coverage": 0.9,
+                    "estimate_residual_variance": True, "check_ld": False, "xcorr": "unscaled", "device": "cpu",
+                    "dtype": "float32"}
+    assert type(seen["n"]) is int
+
+
 def test_susie_torch_errors_are_fit_errors_that_leave_one_locus_out():
     with pytest.raises(susie.FitError, match="n must be greater than 1"):
         susie.fit_torch(np.array([1.0, 2.0]), np.eye(2), 1)
 
 
-def test_susie_torch_refits_on_the_cpu_when_the_gpu_runs_out_of_memory(monkeypatch):
+def test_a_susie_error_that_spans_lines_is_given_as_one(tmp_path, engine):
+    r = np.array([[1, 0.99, 0.99], [0.99, 1, -0.99], [0.99, -0.99, 1]])
+    with pytest.raises(susie.FitError, match="unreasonably large. This is usually caused by mismatch") as stopped:
+        fit(engine, tmp_path, np.array([10.0, 10.0, -10.0]), r, 1000, check_ld=False)
+    assert not re.search(r"[\n\t]", str(stopped.value))
+
+
+def test_a_decomposition_that_fails_leaves_one_locus_out(monkeypatch):
     import susie_torch
     import torch
 
-    real, devices, notes = susie_torch.fit, [], []
+    def fit(*args, **kwargs):
+        raise torch.linalg.LinAlgError("linalg.eigh: The algorithm failed to converge")
+
+    monkeypatch.setattr(susie_torch, "fit", fit)
+    with pytest.raises(susie.FitError, match="failed to converge"):
+        susie.fit_torch(np.array([1.0, 2.0]), np.eye(2), N_GWAS)
+
+
+def gpus(monkeypatch, count):
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: count > 0)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: count)
+
+
+def a_gpu_where_fits_fail(monkeypatch, error=None):
+    """One GPU on which susie-torch stops with the error given, or PyTorch's out-of-memory error; the devices it tried."""
+    import susie_torch
+    import torch
+
+    real, tried = susie_torch.fit, []
 
     def fit(*args, device=None, **kwargs):
-        devices.append(device)
-        if torch.device(device).type == "cuda":
-            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+        tried.append(device)
+        if device != "cpu":
+            raise error or torch.cuda.OutOfMemoryError("CUDA out of memory. Tried to allocate 2.00 GiB")
         return real(*args, device=device, **kwargs)
 
-    _, r, z = simulate(np.random.default_rng(7))
-    expected = susie.fit_torch(z, r, N_GWAS, device="cpu")[0]
     monkeypatch.setattr(susie_torch, "fit", fit)
-    pip, *_ = susie.fit_torch(z, r, N_GWAS, device="cuda", say=notes.append)
-    assert devices == ["cuda", "cpu"] and np.array_equal(pip, expected)
+    gpus(monkeypatch, 1)
+    return tried
+
+
+@pytest.mark.parametrize("error", [
+    None, RuntimeError("CUDA error: out of memory"),
+    RuntimeError("CUDA error: CUBLAS_STATUS_ALLOC_FAILED when calling `cublasCreate(handle)`"),
+], ids=["PyTorch's error", "CUDA's error", "cuBLAS's error"])
+def test_susie_torch_refits_on_the_cpu_when_the_gpu_runs_out_of_memory(monkeypatch, error):
+    _, r, z = simulate(np.random.default_rng(7))
+    expected, notes = susie.fit_torch(z, r, N_GWAS, device="cpu")[0], []
+    tried = a_gpu_where_fits_fail(monkeypatch, error)
+    pip, *_ = susie.fit_torch(z, r, N_GWAS, say=notes.append)
+    assert tried == ["cuda", "cpu"] and np.array_equal(pip, expected)
     assert len(notes) == 1 and "GPU ran out of memory" in notes[0] and "CPU" in notes[0]
+
+
+def test_a_gpu_failure_that_is_not_about_memory_stops_the_run(monkeypatch):
+    tried = a_gpu_where_fits_fail(monkeypatch, RuntimeError("CUDA error: device-side assert triggered"))
+    with pytest.raises(RuntimeError, match="device-side assert"):
+        susie.fit_torch(np.array([1.0, 2.0]), np.eye(2), N_GWAS)
+    assert tried == ["cuda"]
+
+
+def test_a_cpu_that_runs_out_of_memory_is_not_tried_again(monkeypatch):
+    import susie_torch
+
+    tried = []
+
+    def fit(*args, device=None, **kwargs):
+        tried.append(device)
+        raise RuntimeError("DefaultCPUAllocator: not enough memory: out of memory")
+
+    monkeypatch.setattr(susie_torch, "fit", fit)
+    with pytest.raises(RuntimeError, match="DefaultCPUAllocator"):
+        susie.fit_torch(np.array([1.0, 2.0]), np.eye(2), N_GWAS, device="cpu")
+    assert tried == ["cpu"]
 
 
 def test_susie_torch_reports_a_fit_that_did_not_converge_without_a_warning(monkeypatch):
@@ -382,16 +459,33 @@ def test_the_susie_torch_version_names_the_commit_pip_installed(monkeypatch):
     assert susie.torch_version() == f"susie-torch {susie_torch.__version__}"
 
 
-def test_a_device_torch_cannot_use_is_refused_by_name():
-    import torch
+def test_a_susie_torch_that_pip_did_not_install_still_has_a_version(monkeypatch):
+    import susie_torch
+    from importlib import metadata
 
-    assert susie.torch_device("cpu") == "cpu"
-    with pytest.raises(RuntimeError, match="finemap.device 'warp9'"):
-        susie.torch_device("warp9")
-    if not torch.cuda.is_available():
-        assert susie.torch_device() == "cpu"
-        with pytest.raises(RuntimeError, match="no NVIDIA GPU"):
-            susie.torch_device("cuda")
+    def distribution(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "distribution", distribution)
+    assert susie.torch_version() == f"susie-torch {susie_torch.__version__}"
+
+
+@pytest.mark.parametrize("device", ["warp9", "", "mps", "meta", "cuda:x", 0, 1, False])
+def test_a_device_that_is_not_the_cpu_or_an_nvidia_gpu_is_refused_by_name(monkeypatch, device):
+    gpus(monkeypatch, 2)
+    with pytest.raises(RuntimeError, match=re.escape(f"finemap.device {device!r}")):
+        susie.torch_device(device)
+
+
+def test_the_device_is_the_one_named_or_a_gpu_when_pytorch_finds_one(monkeypatch):
+    gpus(monkeypatch, 0)
+    assert susie.torch_device() == susie.torch_device("cpu") == "cpu"
+    with pytest.raises(RuntimeError, match="finemap.device is cuda, but PyTorch finds no NVIDIA GPU"):
+        susie.torch_device("cuda")
+    gpus(monkeypatch, 2)
+    assert [susie.torch_device(x) for x in (None, "cpu", "cuda", "cuda:1")] == ["cuda", "cpu", "cuda", "cuda:1"]
+    with pytest.raises(RuntimeError, match="finemap.device is cuda:2, but PyTorch finds 2 GPUs"):
+        susie.torch_device("cuda:2")
 
 
 def ukb_run(tmp_path, **finemap):
@@ -422,18 +516,34 @@ def test_engine_susier_fits_with_the_rscript_named(tmp_path, monkeypatch, capsys
 
 
 def test_the_log_names_the_locus_refitted_on_the_cpu(tmp_path, monkeypatch, capsys):
-    import susie_torch
-    import torch
-
-    real = susie_torch.fit
-
-    def fit(*args, device=None, **kwargs):
-        if torch.device(device).type == "cuda":
-            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
-        return real(*args, device=device, **kwargs)
-
-    monkeypatch.setattr(susie_torch, "fit", fit)
-    monkeypatch.setattr(susie, "torch_device", lambda device=None: device)
-    a = ukb_run(tmp_path, device="cuda")
+    a_gpu_where_fits_fail(monkeypatch)
+    a = ukb_run(tmp_path)
     assert a.studyLocusId.nunique() == 2
-    assert f"locus chr1_1_3000001: the GPU ran out of memory on {N_SNPS} variants" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "on cuda in float64" in out
+    assert f"locus chr1_1_3000001: the GPU ran out of memory on {N_SNPS} variants" in out
+
+
+def rerun(tmp_path, capsys, **finemap):
+    """Run ukb_run's config again with these finemap settings changed (None removes one); the loci fitted and reused."""
+    cfg = yaml.safe_load((tmp_path / "cfg.yaml").read_text())
+    cfg["finemap"] = {k: v for k, v in {**cfg["finemap"], **finemap}.items() if v is not None}
+    (tmp_path / "cfg.yaml").write_text(yaml.safe_dump(cfg))
+    capsys.readouterr()
+    run.main([str(tmp_path / "cfg.yaml")])
+    return tuple(map(int, re.search(r"(\d+) loci fine-mapped, (\d+) of them reused", capsys.readouterr().out).groups()))
+
+
+def test_a_fit_is_reused_until_susie_torch_the_engine_or_the_precision_changes(tmp_path, monkeypatch, capsys):
+    ukb_run(tmp_path)
+    reused, fitted_again = (2, 2), (2, 0)
+    assert rerun(tmp_path, capsys, device="cpu") == reused
+    monkeypatch.setattr(susie, "torch_version", lambda: "susie-torch 9.9.9")
+    assert rerun(tmp_path, capsys) == fitted_again
+    monkeypatch.setattr(susie, "version", lambda rscript: "0.12.35")
+    monkeypatch.setattr(susie, "run_susie", lambda z, r, n, prefix, rscript, **kw: susie.fit_torch(z, r, n, **kw))
+    assert rerun(tmp_path, capsys, engine="susier", device=None) == fitted_again
+    assert rerun(tmp_path, capsys) == reused
+    assert rerun(tmp_path, capsys, engine="torch") == fitted_again
+    assert rerun(tmp_path, capsys, dtype="float32") == fitted_again
+    assert rerun(tmp_path, capsys) == reused

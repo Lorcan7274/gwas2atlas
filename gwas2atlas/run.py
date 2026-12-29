@@ -95,6 +95,7 @@ def preflight(cfg):
         preflight_sniff(cfg)
     if method(cfg) == "susie":
         preflight_engine(cfg)
+        preflight_fit(cfg)
     if method(cfg) == "abf" and not from_catalog(cfg) and not {"beta", "se"} <= set(cfg["sumstats"]["columns"]):
         sys.exit("method: abf needs beta and se columns; Z-scores alone are not enough.")
     if cfg.get("output_chain") and "ld_build" not in f and not build_known(cfg):
@@ -180,10 +181,26 @@ def preflight_engine(cfg):
                  "Set finemap.engine: susier to fit with susieR, or remove finemap.rscript.")
     unused = [f"finemap.{k}" for k in ("device", "dtype") if k in f]
     if engine(cfg) == "susier" and unused:
-        sys.exit(f"{' and '.join(unused)} only apply to susie-torch, but finemap.engine is susier. "
-                 "Remove them, or remove finemap.engine to fit with susie-torch.")
+        sys.exit(f"{' and '.join(unused)} only {'apply' if len(unused) > 1 else 'applies'} to susie-torch, but "
+                 f"finemap.engine is susier. Remove {'them' if len(unused) > 1 else 'it'}, or remove finemap.engine "
+                 "to fit with susie-torch.")
     if f.get("dtype", "float64") not in ("float64", "float32"):
         sys.exit(f"finemap.dtype should be float64 or float32, not {f['dtype']!r}")
+
+
+def preflight_fit(cfg):
+    f = cfg.get("finemap", {})
+    causal, coverage, estimate = f.get("max_causal", 10), f.get("coverage", 0.95), f.get("estimate_residual_variance", False)
+
+    def number(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+    if not number(causal) or causal < 1 or causal != int(causal):
+        sys.exit(f"finemap.max_causal should be a whole number of at least 1, not {causal!r}")
+    if not number(coverage) or not 0 < coverage <= 1:
+        sys.exit(f"finemap.coverage should be above 0 and at most 1, not {coverage!r}")
+    if not isinstance(estimate, bool):
+        sys.exit(f"finemap.estimate_residual_variance should be true or false, not {estimate!r}")
 
 
 def study_metadata(cfg, out):

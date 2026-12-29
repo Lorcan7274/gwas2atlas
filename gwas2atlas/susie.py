@@ -1,6 +1,7 @@
 import gc
 import json
 import os
+import re
 import signal
 import subprocess
 import warnings
@@ -11,6 +12,8 @@ import numpy as np
 import pandas as pd
 
 R_SCRIPT = Path(__file__).with_name("susie_rss.R")
+# what CUDA and its libraries say when a GPU has no memory left, besides PyTorch's own OutOfMemoryError
+GPU_FULL = re.compile("out of memory|ALLOC_FAILED", re.IGNORECASE)
 
 
 class FitError(RuntimeError):
@@ -39,8 +42,12 @@ def r_error(stderr):
 
 def version(rscript="Rscript"):
     """The susieR version the given Rscript loads."""
-    done = subprocess.run([rscript, "-e", 'cat(as.character(packageVersion("susieR")))'],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        done = subprocess.run([rscript, "-e", 'cat(as.character(packageVersion("susieR")))'],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except OSError as e:
+        raise RuntimeError(f"{rscript} cannot be run ({e.strerror}); finemap.engine: susier needs R with susieR, "
+                           "and finemap.rscript when the Rscript to use is not on PATH") from e
     if done.returncode:
         raise RuntimeError(f"{rscript} cannot load susieR: {r_error(done.stderr) or done.stderr.strip()}")
     return done.stdout.strip()
@@ -100,7 +107,10 @@ def torch_version():
     except ImportError as e:
         raise RuntimeError(f"susie-torch cannot be loaded ({e}); reinstall gwas2atlas, or set finemap.engine: susier "
                            "to fit with susieR") from e
-    origin = json.loads(metadata.distribution("susie-torch").read_text("direct_url.json") or "{}")
+    try:
+        origin = json.loads(metadata.distribution("susie-torch").read_text("direct_url.json") or "{}")
+    except metadata.PackageNotFoundError:
+        origin = {}
     commit = origin.get("vcs_info", {}).get("commit_id")
     return f"susie-torch {susie_torch.__version__}" + (f" at {commit[:12]}" if commit else "")
 
@@ -109,14 +119,20 @@ def torch_device(device=None):
     """The device susie-torch fits on: the one named, or a GPU when PyTorch finds one."""
     import torch
 
+    found = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    if device is None:
+        return "cuda" if found else "cpu"
     try:
-        where = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    except (RuntimeError, TypeError) as e:
-        raise RuntimeError(f"finemap.device {device!r} is not a device PyTorch knows; use cpu, cuda or cuda:N") from e
-    if where.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError(f"finemap.device is {device}, but PyTorch finds no NVIDIA GPU it can use; "
-                           "set it to cpu or leave it out")
-    return str(where)
+        where = torch.device(device) if isinstance(device, str) else None
+    except RuntimeError:
+        where = None
+    if where is None or where.type not in ("cpu", "cuda"):
+        raise RuntimeError(f"finemap.device {device!r} is not a device the fits can run on; use cpu, cuda or cuda:N")
+    if where.type == "cuda" and (where.index or 0) >= found:
+        raise RuntimeError(f"finemap.device is {device}, but PyTorch finds " +
+                           (f"{found} GPU{'s' if found > 1 else ''}, numbered from 0" if found else
+                            "no NVIDIA GPU it can use; set it to cpu or leave it out"))
+    return "cpu" if where.type == "cpu" else str(where)
 
 
 def fit_torch(z, ld, n, prior_weights=None, max_causal=10, coverage=0.95, estimate_residual_variance=False,
@@ -128,6 +144,7 @@ def fit_torch(z, ld, n, prior_weights=None, max_causal=10, coverage=0.95, estima
     # the R script reads its LD as float32 and its sample size as a whole number
     ld = np.asarray(ld, dtype=np.float32)
     prior = None if prior_weights is None else np.asarray(prior_weights) / np.sum(prior_weights)
+    first = torch_device(device)
 
     def fit(where):
         with warnings.catch_warnings():
@@ -138,14 +155,17 @@ def fit_torch(z, ld, n, prior_weights=None, max_causal=10, coverage=0.95, estima
 
     try:
         try:
-            done = fit(device)
-        except torch.cuda.OutOfMemoryError:
+            done = fit(first)
+        except RuntimeError as e:
+            if first == "cpu" or not (isinstance(e, torch.cuda.OutOfMemoryError) or GPU_FULL.search(str(e))):
+                raise
             done = None
+        # the refit starts once the except block has ended, which is when the failed fit lets go of its GPU memory
         if done is None:
             gc.collect()
             torch.cuda.empty_cache()
             say(f"the GPU ran out of memory on {len(z):,} variants; fitting them on the CPU")
             done = fit("cpu")
-    except susie_torch.FitError as e:
-        raise FitError(str(e)) from e
+    except (susie_torch.FitError, torch.linalg.LinAlgError) as e:
+        raise FitError(" ".join(str(e).split())) from e
     return done.pip, done.cs, done.s, done.converged

@@ -174,27 +174,39 @@ def susie_config(tmp_path, toy_sumstats, **finemap):
 @pytest.mark.parametrize("finemap, named", [
     ({"engine": "rscript"}, "finemap.engine"),
     ({"rscript": "/usr/bin/Rscript"}, "finemap.rscript"),
-    ({"engine": "susier", "device": "cpu"}, "finemap.device"),
-    ({"engine": "susier", "dtype": "float32"}, "finemap.dtype"),
+    ({"engine": "susier", "device": "cpu"}, "finemap.device only applies to susie-torch"),
+    ({"engine": "susier", "device": "cpu", "dtype": "float32"}, "finemap.device and finemap.dtype only apply to"),
     ({"dtype": "float16"}, "finemap.dtype"),
+    ({"max_causal": 0}, "finemap.max_causal"),
+    ({"max_causal": 2.5}, "finemap.max_causal"),
+    ({"coverage": 95}, "finemap.coverage"),
+    ({"coverage": 0}, "finemap.coverage"),
+    ({"estimate_residual_variance": "false"}, "finemap.estimate_residual_variance"),
 ])
-def test_engine_settings_that_cannot_take_effect_stop_the_run_before_any_work(tmp_path, toy_sumstats, finemap, named):
+def test_susie_settings_that_cannot_take_effect_stop_the_run_before_any_work(tmp_path, toy_sumstats, finemap, named):
     with pytest.raises(SystemExit, match=named):
         run.main([susie_config(tmp_path, toy_sumstats, **finemap)])
     assert not (tmp_path / "out").exists()
 
 
-def test_a_device_torch_cannot_use_stops_the_run_before_the_summary_statistics_are_read(tmp_path, toy_sumstats):
-    with pytest.raises(SystemExit, match="finemap.device 'warp9'"):
-        run.main([susie_config(tmp_path, toy_sumstats, device="warp9")])
+@pytest.mark.parametrize("finemap, named", [
+    ({"device": "warp9"}, "finemap.device 'warp9'"),
+    ({"device": "mps"}, "finemap.device 'mps'"),
+    ({"device": 0}, "finemap.device 0"),
+    ({"engine": "susier", "rscript": "no-such-rscript"}, "no-such-rscript cannot be run"),
+])
+def test_an_engine_that_cannot_fit_stops_the_run_before_the_summary_statistics_are_read(tmp_path, toy_sumstats, finemap,
+                                                                                        named):
+    with pytest.raises(SystemExit, match=named):
+        run.main([susie_config(tmp_path, toy_sumstats, **finemap)])
     assert not (tmp_path / "out" / "sumstats.parquet").exists()
 
 
-def test_a_fit_is_reused_on_another_device_but_not_in_another_precision_or_from_another_engine():
+def test_a_fit_is_keyed_by_its_precision_and_the_tool_that_made_it_but_not_by_its_device():
     locus = SimpleNamespace(chrom="1", start=1, end=1000)
 
     def key(tool="susie-torch 0.1.0", **finemap):
         return run.locus_key({"finemap": finemap}, "data", locus, tool)
 
     assert key() == key(device="cuda") == key(engine="torch")
-    assert len({key(), key(dtype="float32"), key("susieR 0.12.35", engine="susier")}) == 3
+    assert len({key(), key(dtype="float32"), key("susie-torch 0.1.0 at b7d41605110e")}) == 3
