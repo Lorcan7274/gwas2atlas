@@ -17,6 +17,12 @@ HAS_SUSIE = bool(shutil.which("Rscript")) and subprocess.run(
 needs_susie = pytest.mark.skipif(not HAS_SUSIE, reason="needs R with susieR")
 needs_plink = pytest.mark.skipif(not PLINK, reason="needs plink 1.9")
 
+
+@pytest.fixture(params=["torch", pytest.param("susier", marks=needs_susie)])
+def engine(request):
+    return request.param
+
+
 N_PANEL, N_SNPS, N_GWAS = 400, 120, 50_000
 CAUSAL = [30, 90]
 COLUMNS = {"chrom": "CHR", "pos": "BP", "ref": "REF", "alt": "ALT", "beta": "BETA", "se": "SE"}
@@ -57,6 +63,12 @@ def run_config(tmp_path, finemap, **extra):
     return pd.read_parquet(tmp_path / "out" / "SIM_assignments.parquet")
 
 
+def fit(engine, tmp_path, z, r, n, **settings):
+    if engine == "susier":
+        return susie.run_susie(z, r, n, str(tmp_path / "x"), **settings)
+    return susie.fit_torch(z, r, n, **settings)
+
+
 def causal_loci(pos, swap):
     return {f"chr1:{pos[j]}:{'C' if swap[j] else 'A'}:{'A' if swap[j] else 'C'}" for j in CAUSAL}
 
@@ -75,16 +87,15 @@ def write_panel(tmp_path, haps, pos):
                     "--make-bed", "--out", str(tmp_path / "panel")], check=True, capture_output=True)
 
 
-@needs_susie
 @needs_plink
-def test_susie_recovers_two_signals_through_swapped_alleles(tmp_path):
+def test_susie_recovers_two_signals_through_swapped_alleles(tmp_path, engine):
     rng = np.random.default_rng(7)
     haps, _, z = simulate(rng)
     pos = 1_000_000 + 1_000 * np.arange(N_SNPS)
     write_panel(tmp_path, haps, pos)
     swap = write_gwas(tmp_path, pos, z)
 
-    a = run_config(tmp_path, {"method": "susie", "ld_bfile": str(tmp_path / "panel"), "plink": PLINK})
+    a = run_config(tmp_path, {"method": "susie", "engine": engine, "ld_bfile": str(tmp_path / "panel"), "plink": PLINK})
     assert a.studyLocusId.nunique() == 2
     assert causal_loci(pos, swap) <= set(a.GenomicLocus)
     assert (a.sort_values("pip").groupby("studyLocusId").tail(1).pip > 0.3).all()
@@ -112,8 +123,7 @@ def write_ukb_windows(tmp_path, pos, r):
         snps.to_csv(prefix + ".gz", sep=" ", index=False)
 
 
-@needs_susie
-def test_ukb_windows_give_each_variant_its_most_central_window(tmp_path):
+def test_ukb_windows_give_each_variant_its_most_central_window(tmp_path, engine):
     rng = np.random.default_rng(7)
     _, r, z = simulate(rng)
     # the two LD blocks sit either side of 2,000,001, halfway between the middles of the first two windows
@@ -121,7 +131,8 @@ def test_ukb_windows_give_each_variant_its_most_central_window(tmp_path):
     write_ukb_windows(tmp_path, pos, r)
     swap = write_gwas(tmp_path, pos, z)
 
-    a = run_config(tmp_path, {"method": "susie", "ld": "ukb", "ld_dir": str(tmp_path), "ld_build": "hg38"})
+    a = run_config(tmp_path, {"method": "susie", "engine": engine, "ld": "ukb", "ld_dir": str(tmp_path),
+                              "ld_build": "hg38"})
     assert not a.GenomicLocus.duplicated().any()
     assert causal_loci(pos, swap) <= set(a.GenomicLocus)
     window = a.studyLocusId.str.replace(r"_\d+$", "", regex=True)
@@ -130,8 +141,7 @@ def test_ukb_windows_give_each_variant_its_most_central_window(tmp_path):
     assert set(window[~below]) == {"SIM_chr1_1000001_4000001"}
 
 
-@needs_susie
-def test_prior_weights_reach_susie_and_unlisted_variants_are_left_out(tmp_path):
+def test_prior_weights_reach_susie_and_unlisted_variants_are_left_out(tmp_path, engine):
     rng = np.random.default_rng(7)
     _, r, z = simulate(rng)
     pos = 1_000_000 + 1_000 * np.arange(N_SNPS)
@@ -141,16 +151,15 @@ def test_prior_weights_reach_susie_and_unlisted_variants_are_left_out(tmp_path):
     priors.loc[CAUSAL, "SNPVAR"] = 1e-5
     priors.drop(index=5).to_csv(tmp_path / "priors.1.tsv", sep="\t", index=False)
 
-    a = run_config(tmp_path, {"method": "susie", "ld": "ukb", "ld_dir": str(tmp_path), "ld_build": "hg38",
-                              "priors": [str(tmp_path / "priors.{chrom}.tsv")]})
+    a = run_config(tmp_path, {"method": "susie", "engine": engine, "ld": "ukb", "ld_dir": str(tmp_path),
+                              "ld_build": "hg38", "priors": [str(tmp_path / "priors.{chrom}.tsv")]})
     assert causal_loci(pos, swap) <= set(a.GenomicLocus)
     assert a[a.GenomicLocus.isin(causal_loci(pos, swap))].pip.min() > 0.5
     fm = pd.read_parquet(tmp_path / "out" / "finemap" / "locus_chr1_1_3000001.parquet")
     assert pos[5] not in set(fm.pos) and len(fm) == N_SNPS - 1
 
 
-@needs_susie
-def test_a_listed_locus_is_fine_mapped_in_the_ukb_window_that_holds_it(tmp_path):
+def test_a_listed_locus_is_fine_mapped_in_the_ukb_window_that_holds_it(tmp_path, engine):
     rng = np.random.default_rng(7)
     _, r, z = simulate(rng)
     pos = 1_000_000 + 1_000 * np.arange(N_SNPS)
@@ -159,8 +168,8 @@ def test_a_listed_locus_is_fine_mapped_in_the_ukb_window_that_holds_it(tmp_path)
     # the listed locus stops between the two LD blocks, so only the first signal is inside it
     (tmp_path / "loci.tsv").write_text("locus_id\tchrom\tstart\tend\nL7\t1\t1000000\t1059500\n")
 
-    a = run_config(tmp_path, {"method": "susie", "ld": "ukb", "ld_dir": str(tmp_path), "ld_build": "hg38"},
-                   loci={"file": str(tmp_path / "loci.tsv")})
+    a = run_config(tmp_path, {"method": "susie", "engine": engine, "ld": "ukb", "ld_dir": str(tmp_path),
+                              "ld_build": "hg38"}, loci={"file": str(tmp_path / "loci.tsv")})
     first, second = sorted(causal_loci(pos, swap), key=lambda g: int(g.split(":")[1]))
     assert first in set(a.GenomicLocus) and second not in set(a.GenomicLocus)
     assert set(a.studyLocusId.str.replace(r"_\d+$", "", regex=True)) == {"SIM_L7"}
@@ -195,15 +204,17 @@ def test_the_r_script_gives_what_susie_rss_gives(tmp_path, estimate):
 
 
 @needs_susie
-def test_a_variant_in_two_sets_keeps_the_first(tmp_path):
+@pytest.mark.parametrize("engine", ["susier", "torch"])
+def test_a_variant_in_two_sets_keeps_the_first(tmp_path, engine):
     load = np.array([0.9, 0.88, 0.95, 0.85, 0.8, 0.7])
     r = np.outer(load, load)
     np.fill_diagonal(r, 1)
     z = np.sqrt(N_GWAS) * r @ np.array([0.03, 0.03, 0, 0, 0, 0])
-    _, cs, _, _ = susie.run_susie(z, r, N_GWAS, str(tmp_path / "x"), max_causal=2, coverage=0.9993)
+    _, cs, _, _ = fit(engine, tmp_path, z, r, N_GWAS, max_causal=2, coverage=0.9993)
+    np.savetxt(tmp_path / "z.txt", z)
     np.savetxt(tmp_path / "r.txt", r.astype(np.float32), fmt="%.9g")
     code = f"""
-        library(susieR); z <- scan("{tmp_path}/x.z.txt", quiet = TRUE)
+        library(susieR); z <- scan("{tmp_path}/z.txt", quiet = TRUE)
         R <- as.matrix(read.table("{tmp_path}/r.txt")); dimnames(R) <- NULL
         sets <- susie_rss(z, R, n = {N_GWAS}, L = 2, coverage = 0.9993, scaled_prior_variance = 1e-4)$sets$cs
         write.table(sapply(sets, function(s) seq_along(z) %in% s) + 0, "{tmp_path}/sets.txt",
@@ -216,8 +227,7 @@ def test_a_variant_in_two_sets_keeps_the_first(tmp_path):
     assert np.array_equal(cs, first, equal_nan=True)
 
 
-@needs_susie
-def test_a_large_set_with_one_weakly_correlated_member_is_never_a_credible_set(tmp_path):
+def test_a_large_set_with_one_weakly_correlated_member_is_never_a_credible_set(tmp_path, engine):
     rng = np.random.default_rng(11)
     m = 600
     load = np.full(m, np.sqrt(0.98))
@@ -228,8 +238,8 @@ def test_a_large_set_with_one_weakly_correlated_member_is_never_a_credible_set(t
     load[weak] = 0.45 / np.sqrt(0.98)
     r = np.outer(load, load)
     np.fill_diagonal(r, 1)
-    for i in range(3):
-        _, cs, _, _ = susie.run_susie(z, r, 100_000, str(tmp_path / f"x{i}"))
+    for _ in range(3):
+        _, cs, _, _ = fit(engine, tmp_path, z, r, 100_000)
         assert np.isnan(cs).all()
 
 
@@ -302,14 +312,14 @@ def test_susie_torch_gives_what_the_r_script_gives(tmp_path, scale, n, settings)
     assert (s is None and r_s is None) if settings.get("check_ld") is False else abs(s - r_s) < 1e-6
 
 
-def test_susie_torch_keeps_a_set_whose_weakest_pair_correlates_at_exactly_a_half():
-    _, cs, _, _ = susie.fit_torch(np.array([5.0, 5.0]), np.array([[1.0, 0.5], [0.5, 1.0]]), N_GWAS)
+def test_a_set_whose_weakest_pair_correlates_at_exactly_a_half_is_kept(tmp_path, engine):
+    _, cs, _, _ = fit(engine, tmp_path, np.array([5.0, 5.0]), np.array([[1.0, 0.5], [0.5, 1.0]]), N_GWAS)
     assert list(cs) == [1, 1]
 
 
-def test_susie_torch_weighs_two_indistinguishable_variants_by_their_priors():
+def test_two_indistinguishable_variants_are_weighed_by_their_priors(tmp_path, engine):
     r = np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
-    pip, *_ = susie.fit_torch(np.array([6.0, 6.0, 0.0]), r, 10_000, prior_weights=[1, 3, 1], max_causal=1)
+    pip, *_ = fit(engine, tmp_path, np.array([6.0, 6.0, 0.0]), r, 10_000, prior_weights=[1, 3, 1], max_causal=1)
     assert pip[1] / pip[0] == pytest.approx(3, rel=1e-9)
 
 
