@@ -1,6 +1,10 @@
+import gc
+import json
 import os
 import signal
 import subprocess
+import warnings
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -87,3 +91,61 @@ def read_susie(prefix):
     with open(f"{prefix}.susie.lambda.txt") as fh:
         text = fh.read().strip()
     return fit.pip.to_numpy(), fit.cs.to_numpy(), None if text == "NA" else float(text), bool(fit.converged.all())
+
+
+def torch_version():
+    """susie-torch's release and, when pip installed it from a git commit, that commit."""
+    try:
+        import susie_torch
+    except ImportError as e:
+        raise RuntimeError(f"susie-torch cannot be loaded ({e}); reinstall gwas2atlas, or set finemap.engine: susier "
+                           "to fit with susieR") from e
+    origin = json.loads(metadata.distribution("susie-torch").read_text("direct_url.json") or "{}")
+    commit = origin.get("vcs_info", {}).get("commit_id")
+    return f"susie-torch {susie_torch.__version__}" + (f" at {commit[:12]}" if commit else "")
+
+
+def torch_device(device=None):
+    """The device susie-torch fits on: the one named, or a GPU when PyTorch finds one."""
+    import torch
+
+    try:
+        where = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    except (RuntimeError, TypeError) as e:
+        raise RuntimeError(f"finemap.device {device!r} is not a device PyTorch knows; use cpu, cuda or cuda:N") from e
+    if where.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(f"finemap.device is {device}, but PyTorch finds no NVIDIA GPU it can use; "
+                           "set it to cpu or leave it out")
+    return str(where)
+
+
+def fit_torch(z, ld, n, prior_weights=None, max_causal=10, coverage=0.95, estimate_residual_variance=False,
+              check_ld=True, device=None, dtype="float64", say=print):
+    """What run_susie returns, fitted in this process by susie-torch with the R script's settings."""
+    import susie_torch
+    import torch
+
+    # the R script reads its LD as float32 and its sample size as a whole number
+    ld = np.asarray(ld, dtype=np.float32)
+    prior = None if prior_weights is None else np.asarray(prior_weights) / np.sum(prior_weights)
+
+    def fit(where):
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="IBSS algorithm did not converge")
+            return susie_torch.fit(z, ld, int(n), L=max_causal, scaled_prior_variance=1e-4, prior_weights=prior,
+                                   estimate_residual_variance=estimate_residual_variance, coverage=coverage,
+                                   check_ld=check_ld, xcorr="unscaled", device=where, dtype=dtype)
+
+    try:
+        try:
+            done = fit(device)
+        except torch.cuda.OutOfMemoryError:
+            done = None
+        if done is None:
+            gc.collect()
+            torch.cuda.empty_cache()
+            say(f"the GPU ran out of memory on {len(z):,} variants; fitting them on the CPU")
+            done = fit("cpu")
+    except susie_torch.FitError as e:
+        raise FitError(str(e)) from e
+    return done.pip, done.cs, done.s, done.converged

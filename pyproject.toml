@@ -7,7 +7,10 @@ name = "gwas2atlas"
 version = "0.1.0"
 description = "Fine-map a GWAS and write the variant and assignment tables the Cherimoya atlas pipeline reads"
 requires-python = ">=3.10"
-dependencies = ["numpy", "pandas", "pyarrow", "pyyaml", "scipy"]
+dependencies = [
+    "numpy", "pandas", "pyarrow", "pyyaml", "scipy",
+    "susie-torch @ git+https://github.com/Lorcan7274/susie-torch@b7d41605110e630f9f7b78ae8564932ea01d3674",
+]
 
 [project.optional-dependencies]
 genome = ["pysam", "pyliftover"]

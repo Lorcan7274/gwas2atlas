@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 from types import SimpleNamespace
@@ -272,3 +273,112 @@ def test_the_susier_version_is_read_and_a_missing_r_stops_the_run():
     assert susie.version()[0].isdigit()
     with pytest.raises((RuntimeError, OSError)):
         susie.version("no-such-rscript")
+
+
+def test_susie_torch_finds_both_signals_and_estimates_the_ld_mismatch():
+    _, r, z = simulate(np.random.default_rng(7))
+    pip, cs, s, converged = susie.fit_torch(z, r, N_GWAS)
+    assert converged and 0 <= s < 0.1
+    assert sorted(cs[CAUSAL]) == [1, 2] and (pip[CAUSAL] > 0.3).all()
+    assert susie.fit_torch(z, r, N_GWAS, check_ld=False)[2] is None
+
+
+# weak signals are where the starting prior variance decides the PIPs; the fraction is what a median sample size can have
+CASES = {"defaults": (1, 2000.6, {}), "one effect": (1, 2000.6, {"max_causal": 1}),
+         "coverage": (0.5, 2000.6, {"coverage": 0.99}), "priors": (1, 2000.6, {"prior_weights": np.linspace(1, 30, N_SNPS)}),
+         "residual variance": (1, 2000.6, {"estimate_residual_variance": True}),
+         "no LD check": (1, 2000.6, {"check_ld": False}), "weak signals": (0.3, N_GWAS, {})}
+
+
+@needs_susie
+@pytest.mark.parametrize("scale, n, settings", CASES.values(), ids=CASES.keys())
+def test_susie_torch_gives_what_the_r_script_gives(tmp_path, scale, n, settings):
+    _, r, z = simulate(np.random.default_rng(7))
+    r_pip, r_cs, r_s, r_converged = susie.run_susie(z * scale, r, n, str(tmp_path / "x"), **settings)
+    pip, cs, s, converged = susie.fit_torch(z * scale, r, n, **settings)
+    assert np.abs(pip - r_pip).max() < 1e-6
+    assert np.array_equal(pd.Series(cs).fillna(0), pd.Series(r_cs).fillna(0))
+    assert converged == r_converged
+    assert (s is None and r_s is None) if settings.get("check_ld") is False else abs(s - r_s) < 1e-6
+
+
+def test_susie_torch_keeps_a_set_whose_weakest_pair_correlates_at_exactly_a_half():
+    _, cs, _, _ = susie.fit_torch(np.array([5.0, 5.0]), np.array([[1.0, 0.5], [0.5, 1.0]]), N_GWAS)
+    assert list(cs) == [1, 1]
+
+
+def test_susie_torch_weighs_two_indistinguishable_variants_by_their_priors():
+    r = np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    pip, *_ = susie.fit_torch(np.array([6.0, 6.0, 0.0]), r, 10_000, prior_weights=[1, 3, 1], max_causal=1)
+    assert pip[1] / pip[0] == pytest.approx(3, rel=1e-9)
+
+
+def test_susie_torch_fits_the_ld_as_the_r_script_reads_it():
+    _, r, z = simulate(np.random.default_rng(7))
+    assert (r != r.astype(np.float32)).any()
+    assert np.array_equal(susie.fit_torch(z, r, N_GWAS)[0], susie.fit_torch(z, r.astype(np.float32), N_GWAS)[0])
+
+
+def test_susie_torch_errors_are_fit_errors_that_leave_one_locus_out():
+    with pytest.raises(susie.FitError, match="n must be greater than 1"):
+        susie.fit_torch(np.array([1.0, 2.0]), np.eye(2), 1)
+
+
+def test_susie_torch_refits_on_the_cpu_when_the_gpu_runs_out_of_memory(monkeypatch):
+    import susie_torch
+    import torch
+
+    real, devices, notes = susie_torch.fit, [], []
+
+    def fit(*args, device=None, **kwargs):
+        devices.append(device)
+        if torch.device(device).type == "cuda":
+            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+        return real(*args, device=device, **kwargs)
+
+    _, r, z = simulate(np.random.default_rng(7))
+    expected = susie.fit_torch(z, r, N_GWAS, device="cpu")[0]
+    monkeypatch.setattr(susie_torch, "fit", fit)
+    pip, *_ = susie.fit_torch(z, r, N_GWAS, device="cuda", say=notes.append)
+    assert devices == ["cuda", "cpu"] and np.array_equal(pip, expected)
+    assert len(notes) == 1 and "GPU ran out of memory" in notes[0] and "CPU" in notes[0]
+
+
+def test_susie_torch_reports_a_fit_that_did_not_converge_without_a_warning(monkeypatch):
+    import warnings
+
+    import susie_torch
+
+    real = susie_torch.fit
+    monkeypatch.setattr(susie_torch, "fit", lambda *args, **kwargs: real(*args, max_iter=1, **kwargs))
+    _, r, z = simulate(np.random.default_rng(7))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert susie.fit_torch(z, r, N_GWAS)[3] is False
+
+
+def test_the_susie_torch_version_names_the_commit_pip_installed(monkeypatch):
+    import susie_torch
+    from importlib import metadata
+
+    def installed(commit):
+        url = {"url": "https://github.com/Lorcan7274/susie-torch", "vcs_info": {"vcs": "git", "commit_id": commit}}
+        monkeypatch.setattr(metadata, "distribution", lambda name: SimpleNamespace(read_text=lambda _: json.dumps(url)))
+        return susie.torch_version()
+
+    assert installed("b7d41605110e630f9f7b78ae8564932ea01d3674") == f"susie-torch {susie_torch.__version__} at b7d41605110e"
+    assert installed("0123456789abcdef0123456789abcdef01234567") != installed("b7d41605110e630f9f7b78ae8564932ea01d3674")
+    monkeypatch.setattr(metadata, "distribution", lambda name: SimpleNamespace(read_text=lambda _: None))
+    assert susie.torch_version() == f"susie-torch {susie_torch.__version__}"
+
+
+def test_a_device_torch_cannot_use_is_refused_by_name():
+    import torch
+
+    assert susie.torch_device("cpu") == "cpu"
+    with pytest.raises(RuntimeError, match="finemap.device 'warp9'"):
+        susie.torch_device("warp9")
+    if not torch.cuda.is_available():
+        assert susie.torch_device() == "cpu"
+        with pytest.raises(RuntimeError, match="no NVIDIA GPU"):
+            susie.torch_device("cuda")
